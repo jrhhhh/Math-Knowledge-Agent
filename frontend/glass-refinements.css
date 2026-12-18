@@ -76,7 +76,7 @@
     gap: 18px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
   }
   .sidebar nav::-webkit-scrollbar { display: none; }
-  .sidebar nav a { display: block !important; flex: 0 0 auto; white-space: nowrap; }
+  .sidebar nav a { display: block ; flex: 0 0 auto; white-space: nowrap; }
   .practice-workbench { grid-template-columns: minmax(0, 1fr); }
   .practice-panel { min-width: 0; }
 }

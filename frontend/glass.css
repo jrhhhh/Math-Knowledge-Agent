@@ -59,7 +59,7 @@ body {
 .chat-composer textarea { color: var(--glass-ink); }
 .chat-composer .form-footer { color: var(--glass-muted); }
 .chat-composer .form-footer button { background: linear-gradient(135deg, #3487ef, #526ee4); box-shadow: 0 7px 16px rgba(54,111,220,.24); }
-.chat-composer .graph-trigger { color: var(--glass-blue)!important; background: rgba(255,255,255,.4)!important; border-color: rgba(52,126,224,.25)!important; }
+.chat-composer .graph-trigger { color: var(--glass-blue); background: rgba(255,255,255,.4); border-color: rgba(52,126,224,.25); }
 
 .learning-pulse { background: rgba(255,255,255,.5); }
 .proof-workbench { background: linear-gradient(135deg, rgba(255,255,255,.58), rgba(224,235,250,.48)); }
@@ -159,4 +159,4 @@ body {
 @media (prefers-reduced-transparency: reduce) {
   .sidebar, .chat-workbench, .learning-pulse, .proof-workbench, .panel, .graph-concept-card { backdrop-filter: none; background: #f7fbff; }
 }
-.graph-concept-card{position:fixed!important;z-index:30;width:min(390px,calc(100vw - 32px))!important;max-width:none!important;max-height:min(70vh,620px);top:clamp(76px,16vh,150px);right:clamp(16px,5vw,72px);left:auto;margin:0!important;overflow:auto;touch-action:none}.graph-concept-card.is-dragging{cursor:grabbing;user-select:none}.graph-card-head{cursor:grab}
+.graph-concept-card{position:fixed;z-index:30;width:min(390px,calc(100vw - 32px));max-width:none;max-height:min(70vh,620px);top:clamp(76px,16vh,150px);right:clamp(16px,5vw,72px);left:auto;margin:0;overflow:auto;touch-action:none}.graph-concept-card.is-dragging{cursor:grabbing;user-select:none}.graph-card-head{cursor:grab}

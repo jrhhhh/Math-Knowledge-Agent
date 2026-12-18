@@ -1,6 +1,6 @@
 /* One local icon vocabulary; labels and existing DOM contracts remain intact. */
 [data-ui-icon]::before { content:""; display:inline-block; width:17px; height:17px; margin-right:8px; vertical-align:-3px; background:currentColor; -webkit-mask:var(--ui-icon) center/contain no-repeat; mask:var(--ui-icon) center/contain no-repeat; flex-shrink:0; pointer-events:none; }
-.sidebar nav a[data-ui-icon] { display:inline-flex !important; align-items:center; gap:7px; min-height:40px; padding:0 5px; border-radius:10px; transition:background .18s,color .18s; }
+.sidebar nav a[data-ui-icon] { display:inline-flex ; align-items:center; gap:7px; min-height:40px; padding:0 5px; border-radius:10px; transition:background .18s,color .18s; }
 .sidebar nav a[data-ui-icon]::before { margin:0; opacity:.76; }
 .sidebar nav a.active::before { opacity:1; }
 .sidebar nav a.active::after { bottom:0; left:5px; right:5px; }

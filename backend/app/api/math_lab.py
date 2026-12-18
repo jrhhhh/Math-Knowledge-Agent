@@ -218,15 +218,24 @@ def worker(kind,payload,queue):
 
 
 def bounded(kind,payload):
-    ctx=mp.get_context('spawn');q=ctx.Queue();p=ctx.Process(target=worker,args=(kind,payload,q));p.start()
+    ctx=mp.get_context('spawn')
+    q=None
+    p=None
     try:
+        q=ctx.Queue()
+        p=ctx.Process(target=worker,args=(kind,payload,q))
+        p.start()
         value=q.get(timeout=12)
         if 'error' in value:raise HTTPException(400,detail=value['error'])
         return value['result']
     except Empty:raise HTTPException(408,detail='符号计算超过 12 秒，请简化表达式或矩阵')
+    except HTTPException:raise
+    except Exception as exc:raise HTTPException(503,detail=f'符号计算进程暂时异常，请重试：{type(exc).__name__}') from exc
     finally:
-        if p.is_alive():p.terminate()
-        p.join(timeout=1);q.close()
+        if p is not None:
+            if p.is_alive():p.terminate()
+            p.join(timeout=1)
+        if q is not None:q.close()
 
 
 @router.post('/calculus')

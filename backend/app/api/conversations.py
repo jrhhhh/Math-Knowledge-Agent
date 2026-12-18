@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -40,6 +40,9 @@ class MessageCreate(BaseModel):
     agent_parameters: dict = Field(default_factory=dict)
     teaching_mode: Literal["explain", "hint"] = "explain"
     automatic_verification: bool = False
+    deep_thinking: bool = False
+    retry_user_message_id: int | None = None
+    edit_message_id: int | None = None
 
 
 def ask_request(payload: MessageCreate, prompt: str) -> AskRequest:
@@ -49,7 +52,8 @@ def ask_request(payload: MessageCreate, prompt: str) -> AskRequest:
         automatic = planned["action"] in {"exact_arithmetic", "exact_calculus", "polynomial_identity", "lean_check"}
     return AskRequest(question=prompt, current_question=payload.content,
                       agent_mode=(payload.agent_mode or automatic) and payload.teaching_mode != "hint",
-                      agent_parameters=payload.agent_parameters, teaching_mode=payload.teaching_mode)
+                      agent_parameters=payload.agent_parameters, teaching_mode=payload.teaching_mode,
+                      deep_thinking=payload.deep_thinking and payload.teaching_mode != "hint")
 
 
 def get_db():
@@ -89,6 +93,7 @@ def refresh_summary(conversation: Conversation, db: Session):
     messages = db.query(ConversationMessage).filter(ConversationMessage.conversation_id == conversation.id).order_by(ConversationMessage.id.asc()).all()
     older = messages[:-8]
     if not older:
+        conversation.summary = None
         return
     digest = []
     for message in older[-12:]:
@@ -98,19 +103,40 @@ def refresh_summary(conversation: Conversation, db: Session):
     conversation.summary = "\n".join(digest)[-3600:]
 
 
-def build_context_prompt(conversation: Conversation, newest: str, db: Session):
-    messages = db.query(ConversationMessage).filter(ConversationMessage.conversation_id == conversation.id).order_by(ConversationMessage.id.desc()).limit(8).all()
+def truncate_messages_after(conversation_id: int, after_message_id: int, db: Session) -> int:
+    """Remove all messages created after a specific user message when retrying or editing."""
+    subsequent_ids = [
+        message_id
+        for (message_id,) in db.query(ConversationMessage.id).filter(
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.id > after_message_id,
+        ).all()
+    ]
+    if not subsequent_ids:
+        return 0
+    db.query(MessageConcept).filter(MessageConcept.message_id.in_(subsequent_ids)).delete(synchronize_session=False)
+    db.query(ConversationMessage).filter(ConversationMessage.id.in_(subsequent_ids)).delete(synchronize_session=False)
+    db.flush()
+    return len(subsequent_ids)
+
+
+def build_context_prompt(conversation: Conversation, newest: str, db: Session, exclude_message_id: int | None = None):
+    query = db.query(ConversationMessage).filter(ConversationMessage.conversation_id == conversation.id)
+    if exclude_message_id is not None:
+        query = query.filter(ConversationMessage.id != exclude_message_id)
+    messages = query.order_by(ConversationMessage.id.desc()).limit(8).all()
     messages.reverse()
     recent = "\n".join(
         f"{'用户' if item.role == 'user' else '助手'}：{item.content[:1800]}" for item in messages if item.content.strip()
     )
     summary = conversation.summary or "（这是对话的开始）"
+    recent_text = recent or "（暂无历史消息）"
     return (
         "你是 Math Agent，一名严谨、善于教学的数学助手。请延续同一段对话，"
         "把‘继续’、‘这一步’等指代与上下文准确关联。不要复述以下上下文，不要编造已证明结论。\n\n"
-        f"【长期对话摘要】\n{summary}\n\n【最近对话】\n{recent}\n\n"
+        f"【长期对话摘要】\n{summary}\n\n【最近对话】\n{recent_text}\n\n"
         f"【用户最新问题】\n{newest}\n\n"
-        "请直接给出结构清晰的数学回答；证明题要说明使用的条件和每一步依据。"
+        "请直接给出结构清晰的数学回答；若是证明或推导，说明使用的条件和每一步依据。"
     )
 
 
@@ -121,8 +147,8 @@ def persist_answer(conversation: Conversation, user_message: ConversationMessage
         metadata_json=json.dumps({key: result.get(key) for key in (
             "answer_source", "answer_quality", "knowledge_graph", "formula_fixes",
             "agent_tool_evidence", "knowledge_sources", "concepts",
-            "teaching_mode",
-            "answer_steps",
+            "teaching_mode", "answer_steps", "reasoning_content", "deep_thinking",
+            "generation_elapsed_seconds", "degradation", "cache_hit",
         )}, ensure_ascii=False),
     )
     db.add(assistant)
@@ -196,44 +222,106 @@ def create_message(conversation_id: int, payload: MessageCreate, db: Session = D
     conversation = get_conversation_or_404(conversation_id, db)
     content = payload.content.strip()
     user_message = ConversationMessage(conversation_id=conversation.id, role="user", content=content,
-                                      metadata_json=json.dumps({"teaching_mode": payload.teaching_mode}))
+                                      metadata_json=json.dumps({"teaching_mode": payload.teaching_mode, "deep_thinking": payload.deep_thinking}))
     db.add(user_message)
     db.commit()
-    prompt = build_context_prompt(conversation, content, db)
+    prompt = build_context_prompt(conversation, content, db, exclude_message_id=user_message.id)
     result = _ask_impl(ask_request(payload, prompt), db, request_id=uuid4().hex[:12])
     assistant = persist_answer(conversation, user_message, result, db)
     return {"user_message": serialize_message(user_message), "assistant_message": serialize_message(assistant), "result": result}
 
 
+def _resolve_target_user_message(conversation: Conversation, payload: MessageCreate, content: str, db: Session):
+    meta = json.dumps({"teaching_mode": payload.teaching_mode, "deep_thinking": payload.deep_thinking})
+    target_id = payload.edit_message_id or payload.retry_user_message_id
+    if target_id is not None:
+        user_message = db.query(ConversationMessage).filter(
+            ConversationMessage.id == target_id,
+            ConversationMessage.conversation_id == conversation.id,
+            ConversationMessage.role == "user",
+        ).first()
+        if user_message is None:
+            raise HTTPException(status_code=404, detail="未找到要重试或编辑的用户消息。")
+        if payload.edit_message_id is not None:
+            old_content = user_message.content
+            user_message.content = content
+            first_user = db.query(ConversationMessage).filter(
+                ConversationMessage.conversation_id == conversation.id,
+                ConversationMessage.role == "user",
+            ).order_by(ConversationMessage.id.asc()).first()
+            if first_user and first_user.id == user_message.id and (
+                conversation.title == old_content.strip().replace("\n", " ")[:42] or conversation.title == "新的数学对话"
+            ):
+                conversation.title = content.replace("\n", " ")[:42]
+        user_message.metadata_json = meta
+        truncate_messages_after(conversation.id, user_message.id, db)
+        refresh_summary(conversation, db)
+        db.commit()
+        db.refresh(user_message)
+        return user_message, payload.retry_user_message_id is not None, payload.edit_message_id is not None
+    user_message = ConversationMessage(
+        conversation_id=conversation.id,
+        role="user",
+        content=content,
+        status="completed",
+        metadata_json=meta,
+    )
+    db.add(user_message)
+    db.commit()
+    db.refresh(user_message)
+    return user_message, False, False
+
+
 @router.post("/{conversation_id}/messages/stream")
-async def stream_message(conversation_id: int, payload: MessageCreate):
+async def stream_message(conversation_id: int, payload: MessageCreate, http_request: Request):
     async def events():
         db = SessionLocal()
         task = None
         cancel_event = threading.Event()
         sequence = 0
+        user_message = None
+        request_id = uuid4().hex[:12]
+        def drain_queue(event_queue: queue.Queue):
+            nonlocal sequence
+            lines = []
+            while not event_queue.empty():
+                event_name, event_payload = event_queue.get_nowait()
+                sequence += 1
+                lines.append(f"id: {sequence}\nevent: {event_name}\ndata: {json.dumps(event_payload, ensure_ascii=False)}\n\n")
+            return lines
         try:
             conversation = get_conversation_or_404(conversation_id, db)
             content = payload.content.strip()
-            user_message = ConversationMessage(conversation_id=conversation.id, role="user", content=content, status="completed",
-                                              metadata_json=json.dumps({"teaching_mode": payload.teaching_mode}))
-            db.add(user_message)
-            db.commit()
-            db.refresh(user_message)
+            if not content:
+                raise HTTPException(status_code=422, detail="问题不能为空。")
+            user_message, reused, edited = _resolve_target_user_message(conversation, payload, content, db)
             sequence += 1
-            yield f"id: {sequence}\nevent: user\ndata: {json.dumps(serialize_message(user_message), ensure_ascii=False)}\n\n"
-            prompt = build_context_prompt(conversation, content, db)
-            chunks = queue.Queue()
-            request_id = uuid4().hex[:12]
-            task = asyncio.create_task(asyncio.to_thread(_ask_impl, ask_request(payload, prompt), db, chunks.put, request_id, cancel_event))
+            user_payload = {**serialize_message(user_message), "reused": reused, "edited": edited}
+            yield f"id: {sequence}\nevent: user\ndata: {json.dumps(user_payload, ensure_ascii=False)}\n\n"
+            prompt = build_context_prompt(conversation, user_message.content, db, exclude_message_id=user_message.id)
+            effective_payload = payload if payload.content.strip() == user_message.content else payload.model_copy(update={"content": user_message.content})
+            event_queue: queue.Queue = queue.Queue()
+            task = asyncio.create_task(asyncio.to_thread(
+                _ask_impl,
+                ask_request(effective_payload, prompt),
+                db,
+                lambda text: event_queue.put(("token", {"text": text})),
+                request_id,
+                cancel_event,
+                progress_callback=lambda stage: event_queue.put(("progress", {"stage": stage})),
+                reasoning_callback=lambda text: event_queue.put(("reasoning", {"text": text})),
+            ))
             while not task.done():
-                while not chunks.empty():
-                    sequence += 1
-                    yield f"id: {sequence}\nevent: token\ndata: {json.dumps({'text': chunks.get_nowait()}, ensure_ascii=False)}\n\n"
-                await asyncio.sleep(0.08)
-            while not chunks.empty():
-                sequence += 1
-                yield f"id: {sequence}\nevent: token\ndata: {json.dumps({'text': chunks.get_nowait()}, ensure_ascii=False)}\n\n"
+                if await http_request.is_disconnected():
+                    cancel_event.set()
+                    break
+                for frame in drain_queue(event_queue):
+                    yield frame
+                await asyncio.sleep(0.06)
+            for frame in drain_queue(event_queue):
+                yield frame
+            if cancel_event.is_set():
+                raise RequestCancelledError("对话生成已取消")
             result = await task
             assistant = persist_answer(conversation, user_message, result, db)
             sequence += 1
@@ -241,13 +329,17 @@ async def stream_message(conversation_id: int, payload: MessageCreate):
             yield f"id: {sequence}\nevent: result\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n"
         except Exception as exc:
             if isinstance(exc, RequestCancelledError):
-                status, detail = "cancelled", "对话生成已取消"
+                code, status, detail = "cancelled", "cancelled", "对话生成已取消"
+            elif isinstance(exc, HTTPException):
+                code, status, detail = "http_error", "failed", str(exc.detail)
             else:
-                status, detail = "failed", classify_ai_error(exc)[1]
+                code, detail = classify_ai_error(exc)
+                status = "failed"
             cancel_event.set()
-            set_task_status(None, status, detail, str(exc), db=db)
+            set_task_status(request_id, status, detail, str(exc), db=db)
             sequence += 1
-            yield f"id: {sequence}\nevent: error\ndata: {json.dumps({'detail': detail}, ensure_ascii=False)}\n\n"
+            error_payload = {"detail": detail, "error_code": code, "user_message_id": user_message.id if user_message else None}
+            yield f"id: {sequence}\nevent: error\ndata: {json.dumps(error_payload, ensure_ascii=False)}\n\n"
         finally:
             cancel_event.set()
             if task is not None and not task.done():

@@ -1,7 +1,7 @@
 /* A calm, task-based workspace on the original blue-white glass theme. */
 .workspace-hidden { display: none !important; }
 .sidebar nav { gap: 26px; }
-.sidebar nav a { display: block !important; font-size: 13px; }
+.sidebar nav a { display: block ; font-size: 13px; }
 .main-content { padding-top: 54px; }
 .topbar h1 { font-size: clamp(32px, 3.7vw, 48px); line-height: 1.18; }
 .topbar::after { display: none; }
@@ -17,7 +17,7 @@
 .composer-tools > div { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 0 2px; }
 .composer-tools button { border: 1px solid #a8c4e277; padding: 8px 12px; border-radius: 12px; background: #ffffff7a; color: #216ed2; cursor: pointer; }
 .composer-tools .agent-mode-toggle { display: flex; gap: 6px; align-items: center; }
-.message { position: fixed; z-index: 80; bottom: 24px; left: 50%; transform: translateX(-50%); width: min(600px, calc(100vw - 32px)) !important; box-shadow: 0 15px 40px #203c6030; }
+.message { position: fixed; z-index: 80; bottom: 24px; left: 50%; transform: translateX(-50%); width: min(600px, calc(100vw - 32px)) ; box-shadow: 0 15px 40px #203c6030; }
 .management-workbench { order: 10; }
 .management-workbench h2 { font-size: 27px; }
 .management-workbench .panel-heading p { font-size: 13px; color: #637287; }

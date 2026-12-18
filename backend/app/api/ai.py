@@ -160,7 +160,14 @@ def classify_ai_error(exc):
     if isinstance(exc, APIConnectionError):
         return "network", "无法连接模型服务，请检查网络后重试。"
     if isinstance(exc, APIStatusError):
-        return ("server_error", "模型服务暂时异常，请稍后重试。") if exc.status_code >= 500 else ("api_error", "模型服务返回了请求错误。")
+        code = getattr(exc, "status_code", 0)
+        if code in (401, 403):
+            return "auth_error", "模型 API 鉴权失败，请检查后端密钥与模型配置。"
+        if code == 402:
+            return "quota_exhausted", "DeepSeek 账户余额不足，请充值后重试。"
+        if code == 429:
+            return "rate_limit", "模型请求过于频繁，请稍后重试。"
+        return ("server_error", "模型服务暂时异常，请稍后重试。") if code >= 500 else ("api_error", "模型服务返回了请求错误。")
     if isinstance(exc, (json.JSONDecodeError, ValueError)):
         return "invalid_response", "模型返回格式异常，正在等待下一次生成。"
     return "unknown", "模型暂时无法完成回答，请稍后重试。"
@@ -1350,13 +1357,16 @@ class AskRequest(BaseModel):
     agent_mode: bool = False
     agent_parameters: dict = Field(default_factory=dict)
     teaching_mode: Literal["explain", "hint"] = "explain"
+    deep_thinking: bool = False
 
 
-def generate_hint(request, db, request_id, cancel_event=None):
+def generate_hint(request, db, request_id, cancel_event=None, progress_callback=None):
     """Hints have their own generation and persistence path, without answer repair."""
     started = time.perf_counter()
     question = (request.current_question or request.question).strip()
     set_task_status(request_id, "generating", "准备一级提示", db=db, question=question)
+    if progress_callback is not None:
+        progress_callback("构思启发式提示")
     check_request_cancelled(cancel_event)
     answer_source = "tutor_hint"
     try:
@@ -1365,18 +1375,23 @@ def generate_hint(request, db, request_id, cancel_event=None):
                       {"role": "user", "content": request.question}],
             max_retries=1, max_tokens=600, timeout=20.0, circuit_enabled=True,
             extra_body={"thinking": {"type": "disabled"}},
+            cancel_event=cancel_event,
         )
         if not complete_hint(answer):
             raise ValueError("incomplete hint")
+    except RequestCancelledError:
+        raise
     except Exception:
         answer, answer_source = local_hint(question), "local_hint"
     check_request_cancelled(cancel_event)
+    elapsed = round(time.perf_counter() - started, 3)
     record = AnswerRecord(request_id=request_id or "unknown", question=question, answer=answer,
-                          answer_source=answer_source, duration_seconds=time.perf_counter() - started)
+                          answer_source=answer_source, duration_seconds=elapsed)
     db.add(record)
     db.flush()
     result = {"request_id": request_id, "question": question, "answer": answer,
               "answer_id": record.id, "answer_source": answer_source, "teaching_mode": "hint",
+              "generation_elapsed_seconds": elapsed,
               "concepts": [], "knowledge_sources": [], "agent_tool_evidence": [],
               "knowledge_graph": {"nodes": [], "relations": []}, "cache_hit": False,
               "answer_quality": {"correctness_status": "unverified"}}
@@ -1528,6 +1543,8 @@ def call_deepseek(
     provider_client=None,
     model: str = primary_model,
     return_metadata: bool = False,
+    on_reasoning=None,
+    cancel_event=None,
 ):
     """
     调用 DeepSeek API。
@@ -1549,6 +1566,7 @@ def call_deepseek(
 
     for attempt in range(max_retries):
         try:
+            check_request_cancelled(cancel_event)
             if circuit_enabled:
                 before_call()
             attempts = attempt + 1
@@ -1575,15 +1593,35 @@ def call_deepseek(
             if on_chunk is not None:
                 text_parts = []
                 for chunk in response:
-                    content = chunk.choices[0].delta.content if chunk.choices and chunk.choices[0].delta else None
+                    if cancel_event is not None and cancel_event.is_set():
+                        close_fn = getattr(response, "close", None)
+                        if callable(close_fn):
+                            try:
+                                close_fn()
+                            except Exception:
+                                pass
+                        raise RequestCancelledError("生成已取消。")
+                    delta = chunk.choices[0].delta if chunk.choices and chunk.choices[0].delta else None
+                    if delta is None:
+                        continue
+                    reasoning = getattr(delta, "reasoning_content", None)
+                    if reasoning:
+                        if first_token_at is None:
+                            first_token_at = time.perf_counter()
+                        if on_reasoning is not None:
+                            on_reasoning(reasoning)
+                    content = getattr(delta, "content", None)
                     if content:
                         if first_token_at is None:
                             first_token_at = time.perf_counter()
                         text_parts.append(content)
                         on_chunk(content)
+                full_text = "".join(text_parts)
+                if not full_text.strip():
+                    raise RuntimeError("DeepSeek 流式返回了空响应。")
                 record_request(True, attempts - 1, duration=time.perf_counter() - request_started, first_token=first_token_at - request_started if first_token_at else None, provider="backup" if provider_client is not None else "primary")
                 circuit_success()
-                return "".join(text_parts)
+                return full_text
 
             if (
                 response.choices
@@ -1608,6 +1646,9 @@ def call_deepseek(
             raise RuntimeError(
                 "DeepSeek 返回了空响应（content_length=0，可能是 finish_reason、拒答或服务端截断）。"
             )
+
+        except RequestCancelledError:
+            raise
 
         except (
             APIConnectionError,
@@ -2748,6 +2789,7 @@ invalid_edges 只列明确错误的边索引，最多 3 条，每条为 {{"index
         max_retries=1,
         max_tokens=500,
         timeout=min(12.0, primary_timeout),
+        extra_body={"thinking": {"type": "disabled"}},
         return_metadata=True,
     )
     diagnostics = raw.get("diagnostics", {}) if isinstance(raw, dict) else {}
@@ -3233,13 +3275,20 @@ def _ask_impl(
     stream_callback=None,
     request_id: str | None = None,
     cancel_event=None,
+    progress_callback=None,
+    reasoning_callback=None,
 ):
     started_at = time.perf_counter()
     deadline = started_at + REQUEST_BUDGET_SECONDS
     degradation = []
     agent_tool_evidence = []
     question = request.question.strip()
-    set_task_status(request_id, "queued", "准备问答", db=db, question=question)
+    user_question = (request.current_question or question).strip()
+    is_conversation = bool(request.current_question)
+    def emit_progress(stage: str):
+        if progress_callback is not None:
+            progress_callback(stage)
+    set_task_status(request_id, "queued", "准备问答", db=db, question=user_question)
     check_request_cancelled(cancel_event)
 
     if not question:
@@ -3249,39 +3298,42 @@ def _ask_impl(
         )
 
     if request.teaching_mode == "hint":
-        return generate_hint(request, db, request_id, cancel_event)
+        return generate_hint(request, db, request_id, cancel_event, progress_callback=progress_callback)
 
-    db.add(QuestionSample(question_hash=hashlib.sha256(question.encode("utf-8")).hexdigest(), question_length=len(question), source="ask"))
+    db.add(QuestionSample(question_hash=hashlib.sha256(user_question.encode("utf-8")).hexdigest(), question_length=len(user_question), source="ask"))
     db.commit()
 
-    cached = None if request.agent_mode else cached_answer(question)
+    cache_key = question if not request.deep_thinking else f"think::{question}"
+    cached = None if request.agent_mode else cached_answer(cache_key)
     if cached is not None:
         cached = dict(cached)
         cached["request_id"] = request_id
         cached["cache_hit"] = True
-        set_task_status(request_id, "succeeded", "缓存命中", db=db, question=question, result=cached)
+        set_task_status(request_id, "succeeded", "缓存命中", db=db, question=user_question, result=cached)
         return cached
 
     # ========================================================
     # 1. 语义检索知识点
     # ========================================================
 
-    explicit_tool_plan = plan_next_action(request.current_question or question, evidence=[], iterations=0, parameters=request.agent_parameters) if request.agent_mode else None
+    emit_progress("检索相关知识点")
+    explicit_tool_plan = plan_next_action(user_question, evidence=[], iterations=0, parameters=request.agent_parameters) if request.agent_mode else None
     local_retrieval_only = explicit_tool_plan is not None and explicit_tool_plan["action"] in {"exact_arithmetic", "exact_calculus", "polynomial_identity", "lean_check"}
     matched_concepts = (
         safe_semantic_retrieve_concepts(
             db,
-            question,
+            user_question,
             **({"local_only": True} if local_retrieval_only else {}),
         )
     )
-    audited_sources = retrieve_audited_sources(db, question, matched_concepts)
-    set_task_status(request_id, "retrieving", "检索知识点", db=db, question=question)
+    audited_sources = retrieve_audited_sources(db, user_question, matched_concepts)
+    set_task_status(request_id, "retrieving", "检索知识点", db=db, question=user_question)
     check_request_cancelled(cancel_event)
     print("[Timing] concept retrieval: %.2fs" % (time.perf_counter() - started_at))
 
     if request.agent_mode:
-        plan = plan_next_action(request.current_question or question, evidence=[{"status": "source_available"}] if audited_sources else [], iterations=0, parameters=request.agent_parameters)
+        emit_progress("执行受控精确计算")
+        plan = plan_next_action(user_question, evidence=[{"status": "source_available"}] if audited_sources else [], iterations=0, parameters=request.agent_parameters)
         action = plan["action"]
         params = dict(plan.get("parameters") or {})
         params.update(request.agent_parameters or {})
@@ -3315,19 +3367,7 @@ def _ask_impl(
                 record_failed_path(db, request_id or "unknown", action, "tool_error", tool_result.get("detail"))
             elif tool_result.get("evidence_type"):
                 record_verification(db, request_id or "unknown", tool_result)
-        set_task_status(request_id, "tool_completed", f"Agent 预检：{action}", db=db, question=question, result={"agent_tool_evidence": agent_tool_evidence})
-
-    # --------------------------------------------------------
-    # semantic_retrieve_concepts() 返回的是：
-    #
-    # {
-    #     "concept": Concept,
-    #     "similarity": ...,
-    #     "reason": ...
-    # }
-    #
-    # 因此这里必须取 item["concept"].id
-    # --------------------------------------------------------
+        set_task_status(request_id, "tool_completed", f"Agent 预检：{action}", db=db, question=user_question, result={"agent_tool_evidence": agent_tool_evidence})
 
     concept_ids = [
         item["concept"].id
@@ -3345,7 +3385,7 @@ def _ask_impl(
             limit=10
         )
     )
-    set_task_status(request_id, "retrieving", "召回历史题目", db=db, question=question)
+    set_task_status(request_id, "retrieving", "召回历史题目", db=db, question=user_question)
     check_request_cancelled(cancel_event)
     print("[Timing] historical retrieval: %.2fs" % (time.perf_counter() - started_at))
 
@@ -3356,11 +3396,11 @@ def _ask_impl(
     similar_problems = (
         safe_search_similar_problems(
             db=db,
-            question=question,
+            question=user_question,
             concept_ids=concept_ids
         )
     )
-    set_task_status(request_id, "retrieving", "检索相似题目", db=db, question=question)
+    set_task_status(request_id, "retrieving", "检索相似题目", db=db, question=user_question)
     check_request_cancelled(cancel_event)
     print("[Timing] similar problems: %.2fs" % (time.perf_counter() - started_at))
 
@@ -3368,6 +3408,7 @@ def _ask_impl(
     # 4. 构建知识图谱
     # ========================================================
 
+    emit_progress("整理上下文与知识图谱")
     (
         graph_nodes,
         graph_relations
@@ -3375,7 +3416,7 @@ def _ask_impl(
         db,
         matched_concepts
     )
-    set_task_status(request_id, "generating", "构建知识图谱", db=db, question=question)
+    set_task_status(request_id, "generating", "构建知识图谱", db=db, question=user_question)
     check_request_cancelled(cancel_event)
     print("[Timing] graph build: %.2fs" % (time.perf_counter() - started_at))
 
@@ -3534,7 +3575,7 @@ def _ask_impl(
     # 最终回答只带入高价值上下文，避免大 Prompt 导致生成超时。
     compact_prompt = f"""请用中文回答这个数学问题：
 
-{question}
+{user_question}
 
 相关知识点：
 {format_graph_nodes(graph_nodes[:6])}
@@ -3548,24 +3589,39 @@ def _ask_impl(
 可参考历史题：
 {format_historical_problems(historical_problems, max_items=2, max_content_length=400, max_solution_length=600)}
 
-要求：先给结论；证明题按“定义—关键依据—推导—结论”写出简洁且严谨的证明；只使用与当前问题相关的信息；总长度控制在 800 个中文字符以内。"""
+要求：先给结论；证明题按“定义—关键依据—推导—结论”写出清晰严谨的证明；公式请用 \\( ... \\) 与 \\[ ... \\]。"""
 
-    direct_math_prompt = f"""请完整而简洁地回答数学问题：{question}
+    direct_math_prompt = f"""请完整而清晰地回答数学问题：{user_question}
 
 如果这是一个定理或概念，请依次给出：
 1. 准确的定义或定理陈述；
 2. 所需条件；
-3. 结论及关键公式；
-4. 简短证明思路或一个典型应用。
+3. 结论及关键公式（使用 \\( ... \\) 与 \\[ ... \\]）；
+4. 严谨证明思路或一个典型应用。
 
 请直接给出数学内容，不要提及知识库、系统或无法回答。"""
-    primary_prompt = compact_prompt if matched_concepts else direct_math_prompt
+
+    if is_conversation:
+        context_sections = []
+        if graph_nodes:
+            context_sections.append(f"相关知识点：\n{format_graph_nodes(graph_nodes[:6])}")
+        if audited_sources:
+            context_sections.append(f"经过审核的教材片段（只能引用这些片段；没有片段时不要虚构出处）：\n{format_audited_sources(audited_sources)}")
+        if graph_relations:
+            context_sections.append(f"关键关系：\n{format_graph_relations(graph_relations[:10])}")
+        if historical_problems:
+            context_sections.append(f"可参考历史题：\n{format_historical_problems(historical_problems, max_items=2, max_content_length=400, max_solution_length=600)}")
+        kb_block = ("\n\n【本地参考资料（仅在相关时使用，不得编造）】\n" + "\n\n".join(context_sections)) if context_sections else ""
+        primary_prompt = f"{question}{kb_block}\n\n格式要求：行内公式用 \\( ... \\)，独立公式用 \\[ ... \\]。"
+    else:
+        primary_prompt = compact_prompt if matched_concepts else direct_math_prompt
+        if not matched_concepts and audited_sources:
+            primary_prompt += "\n可引用的已审核教材片段：\n" + format_audited_sources(audited_sources)
     primary_prompt += ("\n\n教材引用规则：只有确实使用提供的片段时，才在对应推理段落末尾写 [S片段编号]，例如 [S12]。"
                        "不得引用未提供的编号；引用只说明资料来源，不等于该推理已被验证。")
-    if not matched_concepts and audited_sources:
-        primary_prompt += "\n可引用的已审核教材片段：\n" + format_audited_sources(audited_sources)
-    primary_timeout = 25.0 if matched_concepts else 70.0
-    primary_max_tokens = 900 if matched_concepts else 1600
+    primary_timeout = 45.0 if request.deep_thinking else (30.0 if matched_concepts else 60.0)
+    primary_max_tokens = 4096 if request.deep_thinking else 2400
+    model_extra_body = None if request.deep_thinking else {"thinking": {"type": "disabled"}}
 
     # ========================================================
     # 7. 最终 DeepSeek 调用
@@ -3580,7 +3636,14 @@ def _ask_impl(
     if deterministic_tool_answer:
         stream_callback = None
     answer_source = "exact_tool" if deterministic_tool_answer else "deepseek"
+    reasoning_parts: list[str] = []
+    def on_reasoning_chunk(text: str):
+        reasoning_parts.append(text)
+        if reasoning_callback is not None:
+            reasoning_callback(text)
     try:
+        if not deterministic_tool_answer:
+            emit_progress("深度思考推导中" if request.deep_thinking else "等待 DeepSeek 响应")
 
         answer = "" if deterministic_tool_answer else call_deepseek(
             messages=[
@@ -3601,10 +3664,15 @@ def _ask_impl(
             max_tokens=primary_max_tokens,
             timeout=remaining_generation_timeout(deadline, primary_timeout),
             on_chunk=stream_callback,
+            on_reasoning=on_reasoning_chunk if request.deep_thinking else None,
+            cancel_event=cancel_event,
             circuit_enabled=True,
-            extra_body={"thinking": {"type": "disabled"}} if stream_callback else None,
+            extra_body=model_extra_body,
         )
         print("[Timing] final answer: %.2fs" % (time.perf_counter() - started_at))
+
+    except RequestCancelledError:
+        raise
 
     except Exception as exc:
 
@@ -3613,22 +3681,25 @@ def _ask_impl(
             repr(exc)
         )
         degradation.append("primary_failed")
-        set_task_status(request_id, "degraded", "主模型失败，执行降级", repr(exc), db=db, question=question)
+        set_task_status(request_id, "degraded", "主模型失败，执行降级", repr(exc), db=db, question=user_question)
 
         # 若配置了备用 OpenAI 兼容服务，先切换供应商，避免再次消耗主服务超时。
         if backup_client is not None:
             try:
                 answer = call_deepseek(
-                    messages=[{"role": "system", "content": "你是一名严谨的中文数学教师，直接给出可靠答案。"}, {"role": "user", "content": question}],
+                    messages=[{"role": "system", "content": "你是一名严谨的中文数学教师，直接给出可靠答案。"}, {"role": "user", "content": user_question}],
                     max_retries=1, max_tokens=primary_max_tokens, timeout=remaining_generation_timeout(deadline, 30.0),
                     on_chunk=stream_callback,
+                    cancel_event=cancel_event,
                     extra_body={"thinking": {"type": "disabled"}} if stream_callback else None,
                     provider_client=backup_client, model=backup_model,
                 )
                 answer_source = "backup_model"
                 degradation.append("backup_model")
-                set_task_status(request_id, "generating", "备用模型生成", db=db, question=question)
+                set_task_status(request_id, "generating", "备用模型生成", db=db, question=user_question)
                 print("[AI] backup model answered")
+            except RequestCancelledError:
+                raise
             except Exception as backup_exc:
                 print("[AI] backup model failed:", repr(backup_exc))
                 answer = None
@@ -3651,27 +3722,30 @@ def _ask_impl(
                     {
                         "role": "user",
                         "content": (
-                            f"请认真回答以下数学问题，不要提及知识库或系统状态：\n\n{question}"
+                            f"请认真回答以下数学问题，不要提及知识库或系统状态：\n\n{user_question}"
                         ),
                     },
                 ],
                 max_retries=1,
-                max_tokens=1600,
-                timeout=remaining_generation_timeout(deadline, 70.0),
+                max_tokens=1800,
+                timeout=remaining_generation_timeout(deadline, 60.0),
                 on_chunk=stream_callback,
+                cancel_event=cancel_event,
                 circuit_enabled=True,
-                extra_body={"thinking": {"type": "disabled"}} if stream_callback else None,
+                extra_body={"thinking": {"type": "disabled"}},
             )
             answer_source = "deepseek_extended"
             degradation.append("extended_primary")
-            set_task_status(request_id, "generating", "延长生成", db=db, question=question)
+            set_task_status(request_id, "generating", "延长生成", db=db, question=user_question)
             print("[Timing] extended answer: %.2fs" % (time.perf_counter() - started_at))
+          except RequestCancelledError:
+            raise
           except Exception as retry_exc:
             print("[AI] extended answer generation failed:", repr(retry_exc))
-            answer = local_math_answer(question, db)
+            answer = local_math_answer(user_question, db)
             answer_source = "local_fallback"
             degradation.append("local_fallback")
-            set_task_status(request_id, "degraded", "本地数学兜底", db=db, question=question)
+            set_task_status(request_id, "degraded", "本地数学兜底", db=db, question=user_question)
             print("[AI] using deterministic local fallback")
 
     # ========================================================
@@ -3681,20 +3755,22 @@ def _ask_impl(
     # 非流式请求允许在展示前做一次质量修复；流式响应已经发送过 token，不能重复推送。
     answer, formula_fixes = repair_formula(answer)
     check_request_cancelled(cancel_event)
-    initial_quality = evaluate_answer(answer, question)
+    initial_quality = evaluate_answer(answer, user_question)
     if stream_callback is None and answer_source in {"deepseek", "deepseek_extended", "backup_model"} and initial_quality["score"] < 0.5:
         try:
             repaired = call_deepseek(
                 messages=[
                     {"role": "system", "content": "你是严谨的中文数学教师。必须写出结论、全部条件、关键推导和最终结论；不要讨论系统状态。"},
-                    {"role": "user", "content": f"请修正并完整回答：{question}\n{quality_retry_instruction(initial_quality)}\n\n原回答：{answer}"},
+                    {"role": "user", "content": f"请修正并完整回答：{user_question}\n{quality_retry_instruction(initial_quality)}\n\n原回答：{answer}"},
                 ],
-                max_retries=1, max_tokens=1800, timeout=remaining_generation_timeout(deadline, 70.0), circuit_enabled=True,
+                max_retries=1, max_tokens=1800, timeout=remaining_generation_timeout(deadline, 60.0), cancel_event=cancel_event, circuit_enabled=True, extra_body={"thinking": {"type": "disabled"}},
             )
-            repaired_quality = evaluate_answer(repaired, question)
+            repaired_quality = evaluate_answer(repaired, user_question)
             if repaired_quality["score"] >= initial_quality["score"]:
                 answer, answer_source = repaired, "quality_retry"
                 print("[AI] quality retry improved answer")
+        except RequestCancelledError:
+            raise
         except Exception as quality_exc:
             print("[AI] quality retry skipped:", repr(quality_exc))
 
@@ -3731,12 +3807,14 @@ def _ask_impl(
     print("[Timing] request=%s total ask: %.2fs" % (request_id, time.perf_counter() - started_at))
     result = {
         "request_id": request_id,
-        "question": question,
+        "question": user_question,
 
         "answer": answer,
         "answer_source": answer_source,
+        "reasoning_content": "".join(reasoning_parts).strip() or None,
+        "deep_thinking": bool(request.deep_thinking),
         "model_answer_before_tool_guard": model_answer_before_tool_guard,
-        "answer_quality": evaluate_answer(answer, question),
+        "answer_quality": evaluate_answer(answer, user_question),
         "formula_fixes": formula_fixes,
         "generation_budget_seconds": REQUEST_BUDGET_SECONDS,
         "generation_elapsed_seconds": round(time.perf_counter() - started_at, 3),
@@ -3781,11 +3859,11 @@ def _ask_impl(
     }
     result["cache_hit"] = False
     result["answer_steps"] = build_answer_links(answer, audited_sources, agent_tool_evidence, answer_source)
-    _answer_cache[question.casefold()] = {"at": time.monotonic(), "version": _knowledge_version, "value": result}
+    _answer_cache[cache_key.casefold()] = {"at": time.monotonic(), "version": _knowledge_version, "value": result}
     quality = result["answer_quality"]
-    if quality.get("score", 1.0) < 0.75 and not (request_id or "").startswith("retry-"):
-        result["quality_retry_job"] = enqueue("answer", question, max_attempts=2, priority=5)
-    answer_record = AnswerRecord(request_id=request_id or "unknown", question=question, answer=answer,
+    if not is_conversation and quality.get("score", 1.0) < 0.75 and not (request_id or "").startswith("retry-"):
+        result["quality_retry_job"] = enqueue("answer", user_question, max_attempts=2, priority=5)
+    answer_record = AnswerRecord(request_id=request_id or "unknown", question=user_question, answer=answer,
                                  answer_source=answer_source, quality_score=quality.get("score"),
                                  duration_seconds=round(time.perf_counter() - started_at, 3))
     db.add(answer_record)
@@ -3826,11 +3904,11 @@ def _ask_impl(
         ))
     if (quality.get("score") or 0.0) < 0.5:
         db.add(AnswerReview(answer_id=answer_record.id, note="自动质量评估为低质量，建议人工核对。"))
-    db.add(AIRequestLog(request_id=request_id or "unknown", question=question, status="succeeded", duration_seconds=round(time.perf_counter() - started_at, 3)))
+    db.add(AIRequestLog(request_id=request_id or "unknown", question=user_question, status="succeeded", duration_seconds=round(time.perf_counter() - started_at, 3)))
     db.commit()
     db.refresh(answer_record)
     result["answer_id"] = answer_record.id
-    set_task_status(request_id, "succeeded", "回答完成", db=db, question=question, result=result)
+    set_task_status(request_id, "succeeded", "回答完成", db=db, question=user_question, result=result)
     return result
 
 

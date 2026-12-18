@@ -7,7 +7,7 @@ def validate_formula(text: str) -> dict:
     issues = []
     if text.count("$") % 2:
         issues.append("美元定界符未配对")
-    for left, right, name in [(r"\\(", r"\\)", "行内公式"), (r"\\[", r"\\]", "独立公式")]:
+    for left, right, name in [(r"\(", r"\)", "行内公式"), (r"\[", r"\]", "独立公式")]:
         if text.count(left) != text.count(right):
             issues.append(f"{name}定界符未配对")
     opens, closes = text.count("{"), text.count("}")
@@ -27,7 +27,7 @@ def repair_formula(text: str) -> tuple[str, list[str]]:
     if repaired.count("$") % 2:
         repaired += "$"
         fixes.append("补齐末尾美元定界符")
-    for left, right, label in [(r"\\(", r"\\)", "行内公式"), (r"\\[", r"\\]", "独立公式")]:
+    for left, right, label in [(r"\(", r"\)", "行内公式"), (r"\[", r"\]", "独立公式")]:
         if repaired.count(left) > repaired.count(right):
             repaired += right
             fixes.append(f"补齐末尾{label}定界符")

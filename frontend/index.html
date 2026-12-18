@@ -3,21 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#dfeaf4" />
-  <meta name="description" content="Math Agent 将数学提问、证明审查、练习与知识图谱连接成清晰的学习路径。" />
-  <title>Math Agent · 数学学习助手</title>
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css" />
-  <link rel="stylesheet" href="./apple.css" />
-  <link rel="stylesheet" href="./apple-mobile.css" />
-  <link rel="stylesheet" href="./motion.css" />
-  <link rel="stylesheet" href="./glass.css" />
-  <link rel="stylesheet" href="./glass-refinements.css" />
-  <link rel="stylesheet" href="./workspace.css?v=conversation-menu-1" />
-  <link rel="stylesheet" href="./graph-explorer.css?v=galaxy-1" />
+  <meta name="theme-color" content="#E2EEF9" />
+  <meta name="description" content="Math Agent 将数学提问、证明审查、教材伴读、交互实验与知识图谱连接成清晰的研究型学习工作台。" />
+  <title>Math Agent · 数学学习工作台</title>
+  <link rel="icon" type="image/png" href="./brand-logo.png" />
   <link rel="stylesheet" href="./pdf-reader-vendor.css?v=scope-1" />
-  <link rel="stylesheet" href="./course-reader.css?v=reader-4" />
-  <link rel="stylesheet" href="./ui-interactions.css?v=graph-4" />
+  <link rel="stylesheet" href="./design-tokens.css?v=2" />
+  <link rel="stylesheet" href="./design-shell.css?v=2" />
+  <link rel="stylesheet" href="./design-workspaces.css?v=4" />
   <script>
     window.MathJax = {
       tex: {
@@ -29,56 +22,70 @@
     };
   </script>
   <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
-  <link rel="stylesheet" href="./product-polish.css?v=1" />
-  <link rel="stylesheet" href="./math-lab-expanded.css?v=matrix-ui-1" />
-  <link rel="stylesheet" href="./graph-evidence-review.css?v=3" />
-  <link rel="stylesheet" href="./resource-library.css?v=graph-search-only-1" />
-  <link rel="stylesheet" href="./concept-exercises.css?v=notebook-layout-2" />
-  <link rel="stylesheet" href="./concept-workbench.css?v=1">
-  <link rel="stylesheet" href="./obsidian.css">
 </head>
 <body>
-  <div class="math-flow" aria-hidden="true">
-    <span class="flow-orbit flow-orbit-a"></span>
-    <span class="flow-orbit flow-orbit-b"></span>
-    <svg class="flow-curve" viewBox="0 0 1440 900" preserveAspectRatio="none">
-      <path d="M-80 610 C 180 390, 356 790, 620 532 S 1050 160, 1520 342" />
-      <path d="M-30 708 C 230 526, 420 838, 735 628 S 1125 424, 1510 564" />
-    </svg>
-  </div>
-  <div class="scroll-coordinate" aria-hidden="true"><i></i><span>0.000</span></div>
+  <div class="glass-ambient" aria-hidden="true"></div>
   <div class="app-shell">
     <aside class="sidebar">
-      <div class="brand"><svg class="brand-symbol" viewBox="0 0 32 32" aria-label="知识路径" role="img"><path d="M7 24V8l9 11 9-11v16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="8" r="3"/><circle cx="16" cy="19" r="3"/><circle cx="25" cy="8" r="3"/></svg><div><strong>Math Agent</strong><small>数学知识空间</small></div></div>
-      <nav aria-label="工作区"><a class="active" href="#ask">学习</a><a href="#practice">练习</a><a href="#course-reader" data-ui-icon="book">教材伴读</a><a href="#study-notes">笔记资料</a><a href="#graph">图谱</a><a href="#math-lab">实验</a><a href="#management">管理</a></nav>
-      <div class="side-note"><span class="status-dot"></span><div><b id="workspaceConnection">连接中</b><small>本地学习空间</small></div></div>
+      <div class="sidebar-top">
+        <div class="brand">
+          <img class="brand-logo" src="./brand-logo.png" alt="Math Agent" width="32" height="32" />
+          <div class="brand-text"><strong>Math Agent</strong><small>数学研究工作台</small></div>
+        </div>
+        <button type="button" id="themeToggleMobile" class="icon-btn" data-ui-icon="moon" aria-label="切换主题" title="切换深色/浅色主题"></button>
+        <button type="button" id="toggleSidebar" class="icon-btn" data-ui-icon="sidebar" aria-label="收起侧栏" title="收起/展开侧栏 (⌘\)"></button>
+      </div>
+      <button type="button" id="openCommandPalette" class="cmd-trigger" data-ui-icon="search"><span>搜索或跳转…</span><kbd aria-hidden="true">⌘K</kbd></button>
+      <nav aria-label="工作区">
+        <a class="active" href="#ask" data-ui-icon="chat">学习</a>
+        <a href="#course-reader" data-ui-icon="book">教材伴读</a>
+        <a href="#graph" data-ui-icon="graph">图谱</a>
+        <a href="#math-lab" data-ui-icon="flask">实验</a>
+        <a href="#practice" data-ui-icon="pen">练习</a>
+        <a href="#study-notes" data-ui-icon="file">笔记资料</a>
+        <a href="#management" data-ui-icon="settings">管理</a>
+      </nav>
+      <div class="sidebar-footer">
+        <button type="button" id="themeToggle" class="theme-toggle" data-ui-icon="moon"><span>深海蓝玻</span></button>
+        <div class="side-note"><span class="status-dot"></span><div><b id="workspaceConnection">连接中</b><small>本地知识库</small></div></div>
+      </div>
     </aside>
     <main class="main-content">
-      <header class="topbar"><div><p class="eyebrow">MATH LEARNING WORKSPACE</p><h1 id="workspaceTitle">把难题，变成清晰的思路。</h1></div><button class="ghost-btn" id="refreshGraph">↻ 刷新图谱</button></header>
-      <div class="study-mode-bar" id="studyModeBar">
-        <div class="study-mode-controls" role="group" aria-label="学习方式">
-          <button type="button" data-study-mode="explain" aria-pressed="true">讲解题目</button>
-          <button type="button" data-study-mode="hint" aria-pressed="false">给我提示</button>
-          <button type="button" data-study-mode="check" aria-pressed="false">检查解答</button>
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <h1 id="workspaceTitle">学习</h1>
         </div>
-        <p id="studyModeDescription">讲清条件、方法和每一步依据。</p>
-      </div>
+        <div class="study-mode-bar" id="studyModeBar">
+          <div class="study-mode-controls" role="group" aria-label="学习方式">
+            <button type="button" data-study-mode="explain" aria-pressed="true">讲解题目</button>
+            <button type="button" data-study-mode="hint" aria-pressed="false">给我提示</button>
+            <button type="button" data-study-mode="check" aria-pressed="false">检查解答</button>
+          </div>
+          <p id="studyModeDescription">讲清条件、方法和每一步依据。</p>
+        </div>
+        <div class="topbar-actions">
+          <div id="focusTimer"></div>
+          <button type="button" id="toggleInspector" class="topbar-btn" data-ui-icon="panel" aria-pressed="true" title="切换右侧依据面板 (⌘.)">依据与知识</button>
+          <button class="ghost-btn" id="refreshGraph">刷新图谱</button>
+          <button type="button" id="openShortcuts" class="topbar-btn" data-ui-icon="help" aria-label="快捷键与交互提示" title="快捷键与交互技巧 (?)"></button>
+        </div>
+      </header>
       <section class="chat-workbench" id="ask" aria-label="数学对话工作台">
         <aside class="conversation-rail">
-          <div class="conversation-rail-head"><span class="section-label">CONVERSATIONS</span><button type="button" id="newConversation" aria-label="新建对话">＋</button></div>
+          <div class="conversation-rail-head"><span class="section-label">历史对话</span><button type="button" id="newConversation" aria-label="新建对话">＋</button></div>
           <div id="conversationList" class="conversation-list"><span>正在载入对话…</span></div>
-          <div class="conversation-rail-foot">对话与学习线索保存在本地知识库</div>
+          <div class="conversation-rail-foot">对话与知识线索保存于本地</div>
         </aside>
         <div class="chat-stage">
-          <div class="chat-stage-head"><div><span class="pill">CONTEXTUAL MATH ASSISTANT</span><h2 id="conversationTitle">新的数学对话</h2></div><div class="chat-stage-actions"><button type="button" id="renameConversation">重命名</button><button type="button" id="deleteConversation" aria-label="删除当前对话">⌫</button></div></div>
-          <div id="chatTimeline" class="chat-timeline" aria-live="polite"><div class="chat-welcome"><span>∫</span><div class="chat-welcome-content"><b>从一个数学问题开始。</b><p>我会记住本次对话中的定义、条件与推导步骤；你可以继续追问“第二步为什么成立”。</p><div class="prompt-gallery" aria-label="示例数学问题"><button type="button" data-example-prompt="证明连续映射把紧集映为紧集。"><small>01 / 拓扑</small><strong>连续映射如何保紧？</strong><em>展开证明 →</em></button><button type="button" data-example-prompt="为什么一致收敛的连续函数列，其极限函数仍连续？"><small>02 / 分析</small><strong>一致收敛为何保连续？</strong><em>梳理条件 →</em></button><button type="button" data-example-prompt="特征值相同的两个矩阵一定相似吗？请给出证明或反例。"><small>03 / 代数</small><strong>同特征值矩阵一定相似吗？</strong><em>寻找反例 →</em></button></div></div></div></div>
-          <form id="askForm" class="chat-composer"><textarea aria-label="数学问题" id="question" placeholder="输入题目、继续追问，或针对某一步展开…" required></textarea><div class="form-footer"><span id="chatContextStatus">上下文已就绪</span><div class="form-actions"><button type="button" class="graph-trigger" id="generateGraphButton" data-ui-icon="graph">生成本次对话图谱</button><button type="submit" id="askButton">发送 <span>↑</span></button></div></div><details class="composer-tools"><summary>学习工具</summary><div><label class="agent-mode-toggle"><input type="checkbox" id="agentMode" checked> 自动使用适用的计算工具</label><button type="button" class="graph-trigger" id="runAgentButton">查看计算步骤</button></div></details></form>
+          <div class="chat-stage-head"><div><span class="pill">对话工作台</span><h2 id="conversationTitle">新的数学对话</h2></div><div class="chat-stage-actions"><button type="button" id="renameConversation">重命名</button><button type="button" id="deleteConversation" aria-label="删除当前对话">⌫</button></div></div>
+          <div id="chatTimeline" class="chat-timeline" aria-live="polite"><div class="chat-welcome"><div class="chat-welcome-top"><img class="welcome-logo" src="./brand-logo.png" alt="" width="54" height="54" aria-hidden="true" /><div class="chat-welcome-content"><b>从一个数学问题开始</b><p>对话会保存定义、条件与推导步骤；你可以继续追问任意一步，或切换至提示与证明审查模式。</p></div></div><div class="chat-welcome-content"><div class="prompt-gallery" aria-label="示例数学问题"><button type="button" data-example-prompt="证明连续映射把紧集映为紧集。"><small>01 · 拓扑</small><strong>连续映射如何保紧？</strong><em>展开证明 →</em></button><button type="button" data-example-prompt="为什么一致收敛的连续函数列，其极限函数仍连续？"><small>02 · 分析</small><strong>一致收敛为何保连续？</strong><em>梳理条件 →</em></button><button type="button" data-example-prompt="特征值相同的两个矩阵一定相似吗？请给出证明或反例。"><small>03 · 代数</small><strong>同特征值矩阵一定相似吗？</strong><em>寻找反例 →</em></button></div></div></div></div>
+          <form id="askForm" class="chat-composer"><textarea aria-label="数学问题" id="question" placeholder="输入数学问题、追问某一步推导，或按 ⌘K 搜索已有知识点…" required></textarea><div class="form-footer"><span id="chatContextStatus">上下文已就绪</span><div class="form-actions"><button type="button" class="graph-trigger" id="generateGraphButton" data-ui-icon="graph">生成本次对话图谱</button><button type="submit" id="askButton">发送 <span>↑</span></button></div></div><details class="composer-tools"><summary>计算与验证工具</summary><div><label class="agent-mode-toggle"><input type="checkbox" id="agentMode" checked> 自动使用适用的计算工具</label><button type="button" class="graph-trigger" id="runAgentButton">查看计算步骤</button></div></details></form>
         </div>
       </section>
       <div id="message" class="message hidden"></div>
       <section id="conceptWorkbench" class="concept-workbench workspace-hidden" aria-label="知识点学习工作台"></section>
       <section id="math-lab" class="math-lab workspace-hidden" aria-label="数学交互实验">
-        <div class="panel-heading"><div><span class="section-label">MATH EXPLORATION</span><h2>改变参数，看见数学。</h2></div><button id="labReset" type="button">恢复默认参数</button></div>
+        <div class="panel-heading"><div><span class="section-label">数学实验室</span><h2>参数变化与几何直观</h2></div><button id="labReset" type="button">恢复默认参数</button></div>
         <div class="lab-tabs lab-subject-tabs" role="group" aria-label="数学实验学科"><button id="labAnalysisSubject" type="button" aria-pressed="true" aria-controls="labAnalysisTabs">数学分析</button><button id="labAlgebraSubject" type="button" aria-pressed="false" aria-controls="labAlgebraTabs">高等代数</button></div>
         <div id="labAnalysisTabs" class="lab-analysis-tabs" role="group" aria-label="数学分析实验"><button data-lab-mode="derivative" type="button" aria-pressed="true">导数</button><button data-lab-mode="integral" type="button" aria-pressed="false">积分</button><button data-lab-mode="series" type="button" aria-pressed="false">级数</button><button data-lab-mode="surface" type="button" aria-pressed="false">二元函数</button></div>
         <div id="labAlgebraTabs" class="lab-analysis-tabs" role="group" aria-label="高等代数实验" hidden><button data-lab-mode="linear" type="button" aria-pressed="false">矩阵变换</button><button data-lab-mode="system" type="button" aria-pressed="false">方程组</button><button data-lab-mode="quadratic" type="button" aria-pressed="false">二次型</button><button data-lab-mode="decomposition" type="button" aria-pressed="false">分解与迭代</button></div>
@@ -96,23 +103,23 @@
         <p id="labCondition" class="lab-condition"></p><button type="button" id="labToStudy">带着实验继续提问 ↗</button>
       </section>
       <section id="resourceHub" class="resource-hub" aria-label="笔记资料">
-        <div class="resource-hub-heading"><div><span>YOUR LEARNING LIBRARY</span><h1>笔记资料</h1></div><p>记录自己的理解，管理教材与原始资料。</p></div>
+        <div class="resource-hub-heading"><div><span class="section-label">资料与笔记</span><h1>笔记资料</h1></div><p>管理个人学习笔记、教材原稿与逐页校对记录。</p></div>
         <div class="resource-tabs" role="group" aria-label="资料分类"><button type="button" data-resource-tab="notes" aria-pressed="true"><b>学习笔记</b><small>自己的理解与收藏</small></button><button type="button" data-resource-tab="textbooks" aria-pressed="false"><b>教材资料</b><small>PDF、原文与校对</small></button></div>
       </section>
-      <section class="knowledge-library" id="knowledge-library" aria-label="教材资料"><div id="textbookWorkspace" class="textbook-workspace"><div class="panel-heading"><div><span class="section-label">SOURCE READER</span><h2>教材资料</h2></div><button type="button" id="openTextbookImport">导入 PDF</button></div><p class="muted">提取文字后请校对公式；只有教材和片段均已审核，才进入回答引用。</p><div id="textbookList" class="textbook-list"></div><div id="textbookReader" hidden><div class="reader-toolbar"><h3 id="readerTitle"></h3><select id="readerPage" aria-label="教材页码"></select><a id="originalPdfLink" target="_blank" rel="noopener">打开原稿 ↗</a></div><details class="document-review"><summary>课程、章节与教材审核</summary><label>标题<input id="readerDocumentTitle"></label><label>课程<input id="readerCourse"></label><label>章节<input id="readerChapter"></label><label>教材状态<select id="readerDocumentStatus"><option value="draft">待审核</option><option value="approved">已审核</option><option value="rejected">不采用</option></select></label><button type="button" id="saveDocumentReview">保存教材信息</button></details><div class="reader-columns"><div class="reader-text"><label>片段章节<input id="readerHeading"></label><label>提取文字与公式<textarea id="readerText" aria-label="教材片段文本"></textarea></label><div class="reader-actions"><select id="readerChunkStatus" aria-label="片段审核状态"><option value="unreviewed">待校对</option><option value="approved">已审核</option><option value="rejected">不采用</option></select><button type="button" id="previewReaderMath">预览公式</button><button type="button" id="saveChunkReview">保存校对</button></div><div id="readerMathPreview" class="reader-preview"></div><details><summary>修订记录与恢复</summary><div id="chunkRevisionList"></div></details><div class="reader-question"><label>选段后输入问题<input id="readerQuestion" placeholder="这一步使用了什么条件？"></label><button type="button" id="askReadingSelection">选段带入学习 ↗</button><small>在上方文本框中选中一段；未选中时不会默认发送整本教材。</small></div></div><div class="reader-original"><iframe id="originalPdf" title="教材原始 PDF 页面"></iframe><div id="originalPdfUnavailable" hidden>此旧资料尚未附加可读原稿，请导入 PDF。</div></div></div><output id="readerStatus"></output></div><dialog id="textbookImportDialog" aria-labelledby="textbookImportTitle"><form id="textbookImportForm"><div class="panel-heading"><h3 id="textbookImportTitle">导入教材 PDF</h3><button type="button" id="closeTextbookImport" aria-label="关闭教材导入">×</button></div><label>教材标题<input id="importBookTitle" required maxlength="240"></label><label>课程<input id="importBookCourse" required maxlength="160"></label><label>章节<input id="importBookChapter" maxlength="160"></label><label>PDF 文件<input id="importBookFile" type="file" accept="application/pdf,.pdf" required></label><p class="muted">最大 50 MB、1000 页。扫描页若无文字层，会保留原页并标为待补录。公式提取不保证准确。</p><output id="textbookImportStatus"></output><button type="submit" id="submitTextbookImport">导入并校对</button></form></dialog></div>
+      <section class="knowledge-library" id="knowledge-library" aria-label="教材资料"><div id="textbookWorkspace" class="textbook-workspace"><div class="panel-heading"><div><span class="section-label">教材校对</span><h2>教材资料</h2></div><button type="button" id="openTextbookImport">导入 PDF</button></div><p class="muted">提取文字后请校对公式；只有教材和片段均已审核，才进入回答引用。</p><div id="textbookList" class="textbook-list"></div><div id="textbookReader" hidden><div class="reader-toolbar"><h3 id="readerTitle"></h3><select id="readerPage" aria-label="教材页码"></select><a id="originalPdfLink" target="_blank" rel="noopener">打开原稿 ↗</a></div><details class="document-review"><summary>课程、章节与教材审核</summary><label>标题<input id="readerDocumentTitle"></label><label>课程<input id="readerCourse"></label><label>章节<input id="readerChapter"></label><label>教材状态<select id="readerDocumentStatus"><option value="draft">待审核</option><option value="approved">已审核</option><option value="rejected">不采用</option></select></label><button type="button" id="saveDocumentReview">保存教材信息</button></details><div class="reader-columns"><div class="reader-text"><label>片段章节<input id="readerHeading"></label><label>提取文字与公式<textarea id="readerText" aria-label="教材片段文本"></textarea></label><div class="reader-actions"><select id="readerChunkStatus" aria-label="片段审核状态"><option value="unreviewed">待校对</option><option value="approved">已审核</option><option value="rejected">不采用</option></select><button type="button" id="previewReaderMath">预览公式</button><button type="button" id="saveChunkReview">保存校对</button></div><div id="readerMathPreview" class="reader-preview"></div><details><summary>修订记录与恢复</summary><div id="chunkRevisionList"></div></details><div class="reader-question"><label>选段后输入问题<input id="readerQuestion" placeholder="这一步使用了什么条件？"></label><button type="button" id="askReadingSelection">选段带入学习 ↗</button><small>在上方文本框中选中一段；未选中时不会默认发送整本教材。</small></div></div><div class="reader-original"><iframe id="originalPdf" title="教材原始 PDF 页面"></iframe><div id="originalPdfUnavailable" hidden>此旧资料尚未附加可读原稿，请导入 PDF。</div></div></div><output id="readerStatus"></output></div><dialog id="textbookImportDialog" aria-labelledby="textbookImportTitle"><form id="textbookImportForm"><div class="panel-heading"><h3 id="textbookImportTitle">导入教材 PDF</h3><button type="button" id="closeTextbookImport" aria-label="关闭教材导入">×</button></div><label>教材标题<input id="importBookTitle" required maxlength="240"></label><label>课程<input id="importBookCourse" required maxlength="160"></label><label>章节<input id="importBookChapter" maxlength="160"></label><label>PDF 文件<input id="importBookFile" type="file" accept="application/pdf,.pdf" required></label><p class="muted">最大 50 MB、1000 页。扫描页若无文字层，会保留原页并标为待补录。公式提取不保证准确。</p><output id="textbookImportStatus"></output><button type="submit" id="submitTextbookImport">导入并校对</button></form></dialog></div>
       </section>
-      <section id="study-notes" class="panel notes-workspace" aria-label="学习笔记"><div class="panel-heading"><div><span class="section-label">MY NOTES</span><h2>学习笔记</h2></div><div class="vault-actions"><button type="button" class="vault-trigger" data-open-vault>导出到 Obsidian</button><button type="button" id="newNote">新建笔记</button></div></div><div class="notes-toolbar"><input id="noteSearch" type="search" aria-label="搜索笔记" placeholder="搜索标题或正文"><select id="noteCourse" aria-label="笔记课程"><option value="">全部课程</option></select><select id="noteFilter" aria-label="笔记状态"><option value="all">全部笔记</option><option value="active">当前笔记</option><option value="favorite">收藏</option><option value="archived">已归档</option></select><span id="noteCount" class="notes-count" aria-live="polite"></span></div><div id="noteList"></div><dialog id="noteDialog" aria-labelledby="noteDialogTitle"><form id="noteForm"><div class="panel-heading"><h3 id="noteDialogTitle">编辑笔记</h3><button type="button" id="closeNote" aria-label="关闭笔记编辑">×</button></div><label>标题<input id="noteTitle" required maxlength="240"></label><label>课程<input id="noteCourseEdit" required maxlength="160"></label><label>正文<textarea id="noteContent" required></textarea></label><p class="muted">你的编辑不会覆盖保存时的原回答与证据。</p><output id="noteStatus"></output><button type="submit" id="saveNoteEdit">保存笔记</button></form></dialog></section>
+      <section id="study-notes" class="panel notes-workspace" aria-label="学习笔记"><div class="panel-heading"><div><span class="section-label">学习笔记</span><h2>学习笔记</h2></div><div class="vault-actions"><button type="button" class="vault-trigger" data-open-vault>导出到 Obsidian</button><button type="button" id="newNote">新建笔记</button></div></div><div class="notes-toolbar"><input id="noteSearch" type="search" aria-label="搜索笔记" placeholder="搜索标题或正文"><select id="noteCourse" aria-label="笔记课程"><option value="">全部课程</option></select><select id="noteFilter" aria-label="笔记状态"><option value="all">全部笔记</option><option value="active">当前笔记</option><option value="favorite">收藏</option><option value="archived">已归档</option></select><span id="noteCount" class="notes-count" aria-live="polite"></span></div><div id="noteList"></div><dialog id="noteDialog" aria-labelledby="noteDialogTitle"><form id="noteForm"><div class="panel-heading"><h3 id="noteDialogTitle">编辑笔记</h3><button type="button" id="closeNote" aria-label="关闭笔记编辑">×</button></div><label>标题<input id="noteTitle" required maxlength="240"></label><label>课程<input id="noteCourseEdit" required maxlength="160"></label><label>正文<textarea id="noteContent" required></textarea></label><p class="muted">你的编辑不会覆盖保存时的原回答与证据。</p><output id="noteStatus"></output><button type="submit" id="saveNoteEdit">保存笔记</button></form></dialog></section>
       <section class="proof-workbench" id="proof">
-        <div class="proof-intro"><span class="pill">PROOF REVIEW</span><h2>把证明交给第二双眼睛。</h2><p>逐步检查推理链，定位缺失条件与逻辑跳跃。适合提交自己的证明草稿。</p></div>
+        <div class="proof-intro"><span class="pill">证明审查</span><h2>逐步检查推理链与缺失条件</h2><p>提交题目和你的证明草稿，定位逻辑跳跃与未验证前提。</p></div>
         <form id="proofForm" class="proof-form">
           <label>题目 / 要证明什么<textarea id="proofQuestion" placeholder="例如：证明连续映射把紧集映射为紧集" required></textarea></label>
           <label>你的证明草稿<textarea id="proofDraft" placeholder="写下你的证明步骤…" required></textarea></label>
-          <div class="proof-actions"><span>数学问题与草稿会保留，可随时返回讲解或提示。</span><button type="submit" id="proofButton">检查证明 <span>→</span></button></div>
+          <div class="proof-actions"><span>题目与草稿会保留，可随时切回讲解或提示。</span><button type="submit" id="proofButton">检查证明 <span>→</span></button></div>
         </form>
         <div id="proofResult" class="proof-result empty-state">提交证明后，这里会出现逐步审查结果。</div>
       </section>
       <section class="practice-workbench" id="practice">
-        <div class="practice-intro"><span class="pill">EXERCISE STUDIO</span><h2>生成好题，收进习题本。</h2><p>围绕知识点生成练习，随时查看题目、思路提示与参考解答。</p></div>
+        <div class="practice-intro"><span class="pill">定向练习</span><h2>练习与习题本</h2><p>围绕知识点生成题目草稿，收进习题本随时复习。</p></div>
         <div class="practice-panel">
           <section id="conceptExercisePanel" class="concept-exercise-panel" aria-label="根据知识点生成辅助习题">
             <div class="exercise-studio-heading"><span>根据知识点生成辅助习题</span><small class="exercise-summary-tag">DeepSeek · 定向训练</small></div>
@@ -150,24 +157,24 @@
         </div>
       </section>
       <section class="dashboard-grid">
-        <div class="panel answer-panel"><div class="panel-heading"><div><span class="section-label">01 / RESPONSE</span><h3>推理结果</h3></div><span id="answerStatus" class="muted">等待提问</span></div><div id="answer" class="answer empty-state">你的数学解答会显示在这里。</div></div>
-        <div class="panel concepts-panel"><div class="panel-heading"><div><span class="section-label">02 / CONCEPTS</span><h3>相关知识点</h3></div><span id="conceptCount" class="count">0</span></div><div id="concepts" class="concept-list"><div class="empty-state">提问后显示相关概念</div></div></div>
+        <div class="panel answer-panel"><div class="panel-heading"><div><span class="section-label">推理与依据</span><h3>推理结果</h3></div><span id="answerStatus" class="muted">等待提问</span></div><div id="answer" class="answer empty-state">你的数学解答会显示在这里。</div></div>
+        <div class="panel concepts-panel"><div class="panel-heading"><div><span class="section-label">关联概念</span><h3>相关知识点</h3></div><span id="conceptCount" class="count">0</span></div><div id="concepts" class="concept-list"><div class="empty-state">提问后显示相关概念</div></div></div>
       </section>
-      <section class="panel graph-panel" id="graph"><div class="panel-heading"><div><span class="section-label">03 / KNOWLEDGE GRAPH</span><h3>知识关系网络</h3></div><div class="graph-tools"><button type="button" class="vault-trigger" data-open-vault>导出到 Obsidian</button><span id="graphStatus" class="muted">正在加载</span><button type="button" id="cancelGraphCandidate" class="graph-cancel hidden">取消候选</button><button type="button" id="saveGraphButton" class="graph-save hidden">校验并保存</button></div></div><div id="graphCanvas" class="graph-canvas"><div class="empty-state">加载知识图谱中…</div></div><div id="legend" class="legend"></div><details id="graphHistory" class="graph-history"><summary>候选图谱历史</summary><div class="candidate-filter"><label for="candidateStatusFilter">状态</label><select id="candidateStatusFilter"><option value="">全部</option><option value="pending">待审核</option><option value="needs_review">需复核</option><option value="validated">已校验</option><option value="saved">已保存</option><option value="rejected">已拒绝</option><option value="cancelled">已取消</option></select></div><div id="candidateList" class="candidate-list"><span class="muted">正在加载候选记录…</span></div></details><details id="graphEvidenceReview" class="graph-evidence-review" hidden><summary>教材原页证据 <span id="graphEvidenceProgress"></span></summary><p>逐项核对知识点和关系。对不确定的关系，请先在“审核并编辑候选图谱”中删除；不要用相邻出现的文字代替关系依据。</p><div id="graphEvidenceItems"></div></details><details id="graphEditorPanel" class="graph-editor"><summary>审核并编辑候选图谱</summary><p>可修改节点或关系；无法判断方向或仅共同出现的关系请删除。应用后需要重新核对教材出处并校验。</p><textarea id="graphEditor" spellcheck="false" aria-label="候选图谱 JSON"></textarea><button type="button" id="applyGraphEdit" class="graph-edit-button">应用修改</button></details></section>
-      <section class="management-workbench panel" id="management" aria-label="管理工作区"><div class="panel-heading"><div><span class="section-label">WORKSPACE MANAGEMENT</span><h2>管理与审核</h2></div><p>运行状态、后台任务和资料维护。</p></div><details id="learningMetrics" class="learning-metrics"><summary>学习闭环与使用记录</summary><div class="metrics-toolbar"><label>统计范围<select id="metricsDays"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="0">全部记录</option></select></label><button type="button" id="refreshLearningMetrics">刷新</button><button type="button" id="exportLearningMetrics" disabled>导出明细 JSON</button></div><p id="metricsStatus" role="status"></p><div id="metricsCards" class="metrics-cards"></div><p id="metricsVisits"></p><details><summary>统计口径与限制</summary><p>同一时间范围内有作答的题目为统一分母。每一步按题目去重，反馈后再练要求新作答晚于前次人工审核；延迟独立完成还要求至少相隔 24 小时、审核正确、独立、无提示且非修订。未审核作答不计正确。</p><p>审核等待为提交至当前审核时间的中位数；重复审核会覆盖该时间。回答帮助度按每份回答最新评分去重。访问按上海日期每日去重，仅本地记录，刷新不会增加活跃天数。历史未采集的回访无法恢复；这些统计不证明学习效果提升。</p></details><details><summary>查看原始记录编号与时间</summary><div id="metricsEvidence"></div></details></details><div id="managementTools"></div></section>
+      <section class="panel graph-panel" id="graph"><div class="panel-heading"><div><span class="section-label">知识图谱</span><h3>知识关系网络</h3></div><div class="graph-tools"><button type="button" class="vault-trigger" data-open-vault>导出到 Obsidian</button><span id="graphStatus" class="muted">正在加载</span><button type="button" id="cancelGraphCandidate" class="graph-cancel hidden">取消候选</button><button type="button" id="saveGraphButton" class="graph-save hidden">校验并保存</button></div></div><div id="graphCanvas" class="graph-canvas"><div class="empty-state">加载知识图谱中…</div></div><div id="legend" class="legend"></div><details id="graphHistory" class="graph-history"><summary>候选图谱历史</summary><div class="candidate-filter"><label for="candidateStatusFilter">状态</label><select id="candidateStatusFilter"><option value="">全部</option><option value="pending">待审核</option><option value="needs_review">需复核</option><option value="validated">已校验</option><option value="saved">已保存</option><option value="rejected">已拒绝</option><option value="cancelled">已取消</option></select></div><div id="candidateList" class="candidate-list"><span class="muted">正在加载候选记录…</span></div></details><details id="graphEvidenceReview" class="graph-evidence-review" hidden><summary>教材原页证据 <span id="graphEvidenceProgress"></span></summary><p>逐项核对知识点和关系。对不确定的关系，请先在“审核并编辑候选图谱”中删除；不要用相邻出现的文字代替关系依据。</p><div id="graphEvidenceItems"></div></details><details id="graphEditorPanel" class="graph-editor"><summary>审核并编辑候选图谱</summary><p>可修改节点或关系；无法判断方向或仅共同出现的关系请删除。应用后需要重新核对教材出处并校验。</p><textarea id="graphEditor" spellcheck="false" aria-label="候选图谱 JSON"></textarea><button type="button" id="applyGraphEdit" class="graph-edit-button">应用修改</button></details></section>
+      <section class="management-workbench panel" id="management" aria-label="管理工作区"><div class="panel-heading"><div><span class="section-label">系统运维</span><h2>管理与审核</h2></div><p>运行状态、后台任务和资料维护。</p></div><details id="learningMetrics" class="learning-metrics"><summary>学习闭环与使用记录</summary><div class="metrics-toolbar"><label>统计范围<select id="metricsDays"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="0">全部记录</option></select></label><button type="button" id="refreshLearningMetrics">刷新</button><button type="button" id="exportLearningMetrics" disabled>导出明细 JSON</button></div><p id="metricsStatus" role="status"></p><div id="metricsCards" class="metrics-cards"></div><p id="metricsVisits"></p><details><summary>统计口径与限制</summary><p>同一时间范围内有作答的题目为统一分母。每一步按题目去重，反馈后再练要求新作答晚于前次人工审核；延迟独立完成还要求至少相隔 24 小时、审核正确、独立、无提示且非修订。未审核作答不计正确。</p><p>审核等待为提交至当前审核时间的中位数；重复审核会覆盖该时间。回答帮助度按每份回答最新评分去重。访问按上海日期每日去重，仅本地记录，刷新不会增加活跃天数。历史未采集的回访无法恢复；这些统计不证明学习效果提升。</p></details><details><summary>查看原始记录编号与时间</summary><div id="metricsEvidence"></div></details></details><div id="managementTools"></div></section>
       <section id="course-reader" class="course-reader workspace-hidden" aria-label="教材伴读工作台">
-        <div class="cr-heading"><div><span class="section-label">TEXTBOOK COMPANION</span><h2>读到哪里，理解到哪里。</h2></div><div class="cr-book-tools"><select id="crBook" aria-label="选择伴读教材"><option value="">选择一本教材</option></select><button id="crImport" type="button" data-ui-icon="upload">导入 PDF</button><button id="crRefresh" type="button" data-ui-icon="refresh" aria-label="刷新伴读教材">刷新</button></div></div>
+        <div class="cr-heading"><div><span class="section-label">教材伴读</span><h2>原文对照与追问</h2></div><div class="cr-book-tools"><select id="crBook" aria-label="选择伴读教材"><option value="">选择一本教材</option></select><button id="crImport" type="button" data-ui-icon="upload">导入 PDF</button><button id="crRefresh" type="button" data-ui-icon="refresh" aria-label="刷新伴读教材">刷新</button></div></div>
         <div class="cr-feedback"><p id="crNotice" class="cr-notice" role="status">打开教材，在原页选取文字或指定页码，开始伴读。</p><button id="crRetry" type="button" hidden>重试打开</button><a id="crDiagnostics" href="http://127.0.0.1:8000/ai/health" target="_blank" rel="noopener" hidden>查看服务状态</a></div>
         <div class="cr-mobile-tabs"><button type="button" data-cr-tab="reader" aria-pressed="true">阅读教材</button><button type="button" data-cr-tab="chat" aria-pressed="false">伴读对话</button></div>
         <div id="crWorkspace" class="cr-workspace" hidden>
           <div class="cr-reading">
-            <div class="cr-reader-toolbar"><button type="button" id="crOutlineToggle" aria-expanded="false" data-ui-icon="book">目录</button><button type="button" id="crPrev" aria-label="教材上一页">‹</button><label>PDF <input id="crPage" type="number" min="1" value="1" aria-label="伴读 PDF 页码"></label><span id="crTotal">/ —</span><button type="button" id="crNext" aria-label="教材下一页">›</button><select id="crZoom" aria-label="教材缩放"><option value="1">适合宽度</option><option value=".75">75%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><button id="crBookmark" type="button" data-ui-icon="star" aria-pressed="false">书签</button></div>
+            <div class="cr-reader-toolbar"><button type="button" id="crOutlineToggle" aria-expanded="false" data-ui-icon="book">目录</button><button type="button" id="crPrev" aria-label="教材上一页">‹</button><label>PDF <input id="crPage" type="number" min="1" value="1" aria-label="伴读 PDF 页码"></label><span id="crTotal">/ —</span><button type="button" id="crNext" aria-label="教材下一页">›</button><select id="crZoom" aria-label="教材缩放"><option value="1">适合宽度</option><option value="0.75">75%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><button id="crBookmark" type="button" data-ui-icon="star" aria-pressed="false">书签</button></div>
             <div class="cr-reader-body"><aside id="crOutline" hidden><h3>原 PDF 目录</h3><p class="cr-outline-hint">沿用 PDF 内嵌目录；若定位有偏差，可用页码或书签阅读。</p><div id="crChapters"></div><h3>我的书签</h3><div id="crBookmarks"></div><details><summary>校准印刷页码</summary><label>印刷页 = PDF 页 + 偏移<input id="crPrintOffset" type="number" min="-1000" max="1000" value="0"></label><p id="crPrinted"></p></details></aside><div class="cr-pdf-wrap"><div id="crPdfContainer" tabindex="0" aria-label="教材原页，支持选择文字"><div id="crPdfViewer" class="pdfViewer"></div></div><p id="crPdfFallback" hidden></p></div></div>
             <details class="cr-text-tools"><summary>本页文字与校对</summary><p>提取文字可能含公式识别错误。原页无法选字时，可在下方选取一段。</p><textarea id="crPageText" readonly aria-label="伴读本页提取文字"></textarea><button id="crUseText" type="button" data-ui-icon="chat">引用所选文字</button><button id="crEditSource" type="button" data-ui-icon="pen">打开教材校对</button></details>
           </div>
           <div id="crDivider" class="cr-divider" role="separator" tabindex="0" aria-label="调整阅读与对话宽度" aria-orientation="vertical" aria-valuemin="35" aria-valuemax="75" aria-valuenow="58"></div>
           <div class="cr-chat">
-            <div class="cr-chat-head"><div><span class="section-label">READ · ASK · UNDERSTAND</span><h3>与这本教材对话</h3></div><button id="crNewChat" type="button" data-ui-icon="plus">新讨论</button></div>
+            <div class="cr-chat-head"><div><span class="section-label">伴读讨论</span><h3>与这本教材对话</h3></div><button id="crNewChat" type="button" data-ui-icon="plus">新讨论</button></div>
             <select id="crConversation" aria-label="教材讨论记录"></select>
             <div id="crMessages" class="cr-messages" aria-live="polite"><p class="cr-empty">选取一段、提出一个问题。解释与原页放在一起，方便核对。</p></div>
             <form id="crAskForm" class="cr-composer">
@@ -182,7 +189,7 @@
             <details id="crDraftPanel" class="cr-drafts"><summary>教材练习草稿 <span id="crDraftCount">0</span></summary><div id="crDraftList"></div></details>
           </div>
         </div>
-        <div id="crEmpty" class="cr-empty-book"><span aria-hidden="true">∫</span><h3>让教材成为可以追问的学习空间。</h3><p>导入你的 PDF，保留原页、阅读位置与每次讨论的依据。</p><button type="button" id="crEmptyImport" data-ui-icon="upload">导入一本教材</button></div>
+        <div id="crEmpty" class="cr-empty-book"><span aria-hidden="true">∫</span><h3>让教材成为可以追问的学习空间</h3><p>导入你的 PDF，保留原页、阅读位置与每次讨论的依据。</p><button type="button" id="crEmptyImport" data-ui-icon="upload">导入一本教材</button></div>
       </section>
       <dialog id="crImportDialog" class="cr-import-dialog"><form id="crUploadForm"><div class="cr-chat-head"><h2>导入伴读教材</h2><button type="button" id="crCloseImport" aria-label="关闭伴读导入">×</button></div><label>教材名称<input id="crImportTitle" required maxlength="240" placeholder="例如：最优化导论 第四版"></label><label>课程<input id="crImportCourse" required maxlength="160" placeholder="例如：最优化导论"></label><label>PDF 文件<input id="crImportFile" type="file" accept="application/pdf,.pdf" required></label><p>支持 50 MB 内的 PDF。导入文字需要与原页核对，扫描页可在教材校对中补录。</p><progress id="crUploadProgress" max="100" value="0" hidden></progress><p id="crUploadStatus" role="status"></p><button id="crUploadSubmit" type="submit" data-ui-icon="upload">导入并打开</button></form></dialog>
       <aside id="graphConceptCard" class="graph-concept-card hidden" aria-live="polite"></aside>
@@ -191,7 +198,7 @@
   <script src="./graph-renderer.js?v=static-2"></script>
   <script src="./graph-taxonomy.js?v=galaxy-1"></script>
   <script src="./graph-galaxy.js?v=galaxy-1"></script>
-  <script src="./app.js?v=galaxy-1"></script>
+  <script src="./app.js?v=galaxy-2"></script>
   <script src="./graph-evidence-review.js?v=2"></script>
   <script src="./workspace.js?v=concept-workbench-1"></script>
   <script src="./evidence.js?v=final-1"></script>
@@ -207,10 +214,10 @@
   <script src="./resource-library.js?v=graph-search-only-1"></script>
   <script src="./learning-metrics.js?v=final-1"></script>
   <script src="./graph-explorer.js?v=graph-fast-2"></script>
-  <script type="module" src="./course-reader.js?v=graph-search-only-1"></script>
+  <script type="module" src="./course-reader.js?v=graph-search-only-2"></script>
   <script src="./concept-workbench.js?v=1"></script>
   <script src="./ui-interactions.js?v=graph-3"></script>
-  <script src="./motion.js?v=final-1"></script>
+  <script src="./design-interactions.js?v=4"></script>
   <dialog id="obsidianVault" aria-labelledby="vaultTitle" aria-describedby="vaultIntro">
     <form>
       <header>

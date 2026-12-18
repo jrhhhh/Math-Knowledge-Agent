@@ -58,7 +58,7 @@ function showMathRenderError(element) {
 function escapeHtml(s = '') { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function formatAgentPolynomial(expression = '') { return String(expression).replace(/\*\*(\d+)/g, (_, power) => [...power].map(digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(digit)]).join('')).replace(/\*/g, '·'); }
 function formatMissingAgentParameters(parameters = []) { const labels = { expression: '计算表达式', lower: '积分下限', upper: '积分上限', variable: '变量', left: '等式左侧', right: '等式右侧', theorem: '登记的定理模板', proof: '证明草稿' }; return parameters.map(name => labels[name] || name).join('、'); }
-function renderConcepts(items = []) { $('conceptCount').textContent = items.length; $('concepts').innerHTML = items.length ? items.map(x => `<div class="concept"><div><div class="concept-name">${escapeHtml(x.name)}</div><div class="concept-type">${escapeHtml(x.type || 'concept')}</div></div><span class="similarity">${Math.round((x.similarity || 0) * 100)}%</span></div>`).join('') : '<div class="empty-state">未检索到相关知识点</div>'; }
+function renderConcepts(items = []) { $('conceptCount').textContent = items.length; $('concepts').innerHTML = items.length ? items.map(x => `<div class="concept" role="button" tabindex="0" data-concept-name="${escapeHtml(x.name)}"><div><div class="concept-name">${escapeHtml(x.name)}</div><div class="concept-type">${escapeHtml(x.type || 'concept')}</div></div><span class="similarity">${Math.round((x.similarity || 0) * 100)}%</span></div>`).join('') : '<div class="empty-state">未检索到相关知识点</div>'; }
 function normalizeMathText(text) { return String(text || '').replace(/```(?:latex|tex|math)\s*\n?([\s\S]*?)```/gi, (_, formula) => `\\[${formula.trim()}\\]`); }
 function renderChatMarkdown(text) {
   const protectedParts = [];
@@ -704,7 +704,298 @@ function setConversationSwitchBusy(busy) {
 }
 
 
-const welcomeMarkup = `<div class="chat-welcome"><span>∫</span><div class="chat-welcome-content"><b>从一个数学问题开始。</b><p>我会记住本次对话中的定义、条件与推导步骤；你可以继续追问“第二步为什么成立”。</p><div class="prompt-gallery" aria-label="示例数学问题"><button type="button" data-example-prompt="证明连续映射把紧集映为紧集。"><small>01 / 拓扑</small><strong>连续映射如何保紧？</strong><em>展开证明 →</em></button><button type="button" data-example-prompt="为什么一致收敛的连续函数列，其极限函数仍连续？"><small>02 / 分析</small><strong>一致收敛为何保连续？</strong><em>梳理条件 →</em></button><button type="button" data-example-prompt="特征值相同的两个矩阵一定相似吗？请给出证明或反例。"><small>03 / 代数</small><strong>同特征值矩阵一定相似吗？</strong><em>寻找反例 →</em></button></div></div></div>`;
+const welcomeMarkup = `<div class="chat-welcome"><div class="chat-welcome-top"><img class="welcome-logo" src="./brand-logo.png" alt="" width="54" height="54" aria-hidden="true" /><div class="chat-welcome-content"><b>从一个数学问题开始</b><p>对话会保存定义、条件与推导步骤；你可以继续追问任意一步，或切换至提示与证明审查模式。</p></div></div><div class="chat-welcome-content"><div class="prompt-gallery" aria-label="示例数学问题"><button type="button" data-example-prompt="证明连续映射把紧集映为紧集。"><small>01 · 拓扑</small><strong>连续映射如何保紧？</strong><em>展开证明 →</em></button><button type="button" data-example-prompt="为什么一致收敛的连续函数列，其极限函数仍连续？"><small>02 · 分析</small><strong>一致收敛为何保连续？</strong><em>梳理条件 →</em></button><button type="button" data-example-prompt="特征值相同的两个矩阵一定相似吗？请给出证明或反例。"><small>03 · 代数</small><strong>同特征值矩阵一定相似吗？</strong><em>寻找反例 →</em></button></div></div></div>`;
+
+const messageStore = new Map();
+let inspectedMessageId = null;
+
+function sourceBadgeInfo(meta = {}) {
+  if (meta.cache_hit) return { text: '缓存命中', cls: 'is-deepseek' };
+  if (meta.teaching_mode === 'hint' || meta.answer_source === 'tutor_hint' || meta.answer_source === 'local_hint') {
+    return { text: meta.answer_source === 'local_hint' ? '本地启发提示' : '启发提示', cls: 'is-hint' };
+  }
+  const src = meta.answer_source || '';
+  if (src === 'exact_calculus_tool' || src === 'exact_tool') return { text: '精确符号计算', cls: 'is-tool' };
+  if (src === 'polynomial_identity_tool') return { text: '多项式恒等式工具', cls: 'is-tool' };
+  if (src === 'tool_boundary') return { text: '工具边界说明', cls: 'is-boundary' };
+  if (src === 'local_fallback') return { text: '本地数学兜底', cls: 'is-fallback' };
+  if (src === 'backup_model') return { text: '备用模型', cls: 'is-deepseek' };
+  if (meta.deep_thinking) return { text: 'DeepSeek · 深度思考', cls: 'is-thinking' };
+  return { text: 'DeepSeek', cls: 'is-deepseek' };
+}
+
+function isTimelineNearBottom() {
+  const timeline = $('chatTimeline');
+  if (!timeline) return true;
+  return (timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight) < 130;
+}
+
+function scrollTimelineToBottom(force = false) {
+  const timeline = $('chatTimeline');
+  if (!timeline) return;
+  if (force || isTimelineNearBottom()) timeline.scrollTop = timeline.scrollHeight;
+}
+
+function markInspectedElement(element) {
+  document.querySelectorAll('#chatTimeline .chat-message.is-inspected').forEach(node => node.classList.remove('is-inspected'));
+  if (element) {
+    element.classList.add('is-inspected');
+    inspectedMessageId = element.dataset.messageId || null;
+  } else {
+    inspectedMessageId = null;
+  }
+}
+
+function syncInspectorWithAssistant(message, element = null) {
+  if (!message) return;
+  const metadata = message.metadata || {};
+  lastAskResult = {
+    answer: message.content,
+    answer_id: message.answer_id,
+    request_id: message.request_id,
+    ...metadata,
+  };
+  renderAnswer(message.content);
+  renderKnowledgeSources(metadata.knowledge_sources || []);
+  renderAgentEvidence(metadata.agent_tool_evidence || []);
+  renderAgentTaskEvents(message.request_id);
+  showFormulaFixes(metadata.formula_fixes || []);
+  renderConcepts(metadata.concepts || []);
+  if (metadata.knowledge_graph && window.MathWorkspace?.view !== 'graph') renderGraph(metadata.knowledge_graph);
+  const badge = sourceBadgeInfo(metadata);
+  const score = metadata.answer_quality?.completeness_score ?? metadata.answer_quality?.score;
+  const controlled = ['tool_boundary', 'exact_calculus_tool', 'polynomial_identity_tool', 'exact_tool'].includes(metadata.answer_source) || metadata.teaching_mode === 'hint';
+  $('answerStatus').textContent = badge.text + (controlled || score == null ? '' : ` · 完整度 ${Math.round(score * 100)}%`);
+  if (element) markInspectedElement(element);
+}
+
+function inspectAssistantMessage(message, element = null) {
+  if (!message) return;
+  if (document.body.classList.contains('inspector-collapsed')) $('toggleInspector')?.click();
+  syncInspectorWithAssistant(message, element);
+  document.querySelector('#responseWorkspace')?.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+async function saveMessageAsNote(message, triggerButton = null) {
+  if (!message?.answer_id) {
+    showMessage('该条消息暂未生成可保存的回答记录。');
+    return;
+  }
+  if (triggerButton) triggerButton.disabled = true;
+  try {
+    const course = message.metadata?.knowledge_sources?.[0]?.course || '未分课程';
+    const response = await fetch(`${API}/notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer_id: message.answer_id, course }),
+    });
+    const item = await response.json();
+    if (!response.ok) throw new Error(item.detail || '保存笔记失败');
+    if (triggerButton) triggerButton.textContent = '已存笔记';
+    window.MathNotes?.load?.();
+    showMessage(`已将本条解答保存到学习笔记「${item.title || '新笔记'}」`);
+  } catch (error) {
+    if (triggerButton) triggerButton.disabled = false;
+    showMessage(`保存笔记失败：${error.message}`);
+  }
+}
+
+function buildReasoningBlock(text, open = false, streaming = false) {
+  const details = document.createElement('details');
+  details.className = `msg-reasoning${streaming ? ' is-streaming' : ''}`;
+  details.open = Boolean(open);
+  const summary = document.createElement('summary');
+  summary.textContent = streaming ? '深度思考过程（实时推理中）' : '深度思考过程';
+  const body = document.createElement('div');
+  body.className = 'msg-reasoning-body';
+  body.textContent = text || '';
+  details.append(summary, body);
+  return details;
+}
+
+function decorateAssistantMessage(item, message) {
+  const metadata = message.metadata || {};
+  item.dataset.rawContent = message.content || '';
+  if (message.answer_id) item.dataset.answerId = String(message.answer_id);
+  if (message.request_id) item.dataset.requestId = String(message.request_id);
+  if (message.id) messageStore.set(String(message.id), message);
+
+  if (metadata.reasoning_content && !item.querySelector('.msg-reasoning')) {
+    const bubble = item.querySelector('.chat-bubble');
+    if (bubble) item.insertBefore(buildReasoningBlock(metadata.reasoning_content, false, false), bubble);
+  }
+
+  item.querySelector('.chat-message-meta')?.remove();
+  item.querySelector('.chat-message-footer')?.remove();
+  const footer = document.createElement('div');
+  footer.className = 'chat-message-footer';
+
+  const metaGroup = document.createElement('div');
+  metaGroup.className = 'chat-message-footer-meta';
+  const badge = sourceBadgeInfo(metadata);
+  const pill = document.createElement('span');
+  pill.className = `source-badge ${badge.cls}`;
+  pill.textContent = badge.text;
+  metaGroup.appendChild(pill);
+
+  if (metadata.generation_elapsed_seconds != null) {
+    const elapsed = document.createElement('span');
+    elapsed.className = 'msg-elapsed';
+    elapsed.textContent = `${Number(metadata.generation_elapsed_seconds).toFixed(1)}s`;
+    metaGroup.appendChild(elapsed);
+  }
+
+  const score = metadata.answer_quality?.completeness_score ?? metadata.answer_quality?.score;
+  const controlled = ['tool_boundary', 'exact_calculus_tool', 'polynomial_identity_tool', 'exact_tool'].includes(metadata.answer_source) || metadata.teaching_mode === 'hint';
+  if (!controlled && score != null) {
+    const qSpan = document.createElement('span');
+    qSpan.className = 'msg-quality';
+    qSpan.textContent = `完整度 ${Math.round(score * 100)}%`;
+    metaGroup.appendChild(qSpan);
+  }
+
+  const timeText = conversationTime(message.created_at);
+  if (timeText) {
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'msg-time';
+    timeSpan.textContent = timeText;
+    metaGroup.appendChild(timeSpan);
+  }
+
+  const footerActions = document.createElement('div');
+  footerActions.className = 'chat-message-footer-actions';
+  const inspectBtn = document.createElement('button');
+  inspectBtn.type = 'button';
+  inspectBtn.className = 'msg-footer-btn';
+  inspectBtn.textContent = '查看依据';
+  inspectBtn.addEventListener('click', () => inspectAssistantMessage(message, item));
+  footerActions.appendChild(inspectBtn);
+
+  if (message.answer_id) {
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'msg-footer-btn';
+    saveBtn.textContent = '存为笔记';
+    saveBtn.addEventListener('click', () => saveMessageAsNote(message, saveBtn));
+    footerActions.appendChild(saveBtn);
+  }
+
+  footer.append(metaGroup, footerActions);
+  item.appendChild(footer);
+}
+
+function attachUserMessageActions(item, message) {
+  item.dataset.rawContent = message.content || '';
+  if (message.id) messageStore.set(String(message.id), message);
+  item.querySelector('.user-msg-actions')?.remove();
+  const bar = document.createElement('div');
+  bar.className = 'user-msg-actions';
+
+  if (message.id) {
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.textContent = '编辑重发';
+    editBtn.addEventListener('click', () => openInlineUserEdit(item));
+    bar.appendChild(editBtn);
+  }
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.textContent = '复制';
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(item.dataset.rawContent || '');
+      copyBtn.textContent = '已复制';
+      setTimeout(() => { copyBtn.textContent = '复制'; }, 1400);
+    } catch (_) {
+      showMessage('复制失败，请手动选中复制。');
+    }
+  });
+  bar.appendChild(copyBtn);
+  item.appendChild(bar);
+}
+
+function removeFollowingMessages(element) {
+  let cursor = element?.nextElementSibling;
+  while (cursor) {
+    const next = cursor.nextElementSibling;
+    if (cursor.dataset?.messageId) messageStore.delete(cursor.dataset.messageId);
+    cursor.remove();
+    cursor = next;
+  }
+}
+
+function openInlineUserEdit(userEl) {
+  if (!userEl || askController || conversationSwitchBusy) return;
+  if (userEl.querySelector('.user-edit-box')) return;
+  const bubble = userEl.querySelector('.chat-bubble');
+  const actions = userEl.querySelector('.user-msg-actions');
+  if (!bubble) return;
+  const originalText = userEl.dataset.rawContent || bubble.textContent || '';
+  bubble.hidden = true;
+  if (actions) actions.hidden = true;
+
+  const box = document.createElement('div');
+  box.className = 'user-edit-box';
+  const textarea = document.createElement('textarea');
+  textarea.value = originalText;
+  textarea.rows = Math.min(6, Math.max(2, originalText.split('\n').length));
+  textarea.setAttribute('aria-label', '编辑提问内容');
+  const btnRow = document.createElement('div');
+  btnRow.className = 'user-edit-actions';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'user-edit-cancel';
+  cancelBtn.textContent = '取消';
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'button';
+  submitBtn.className = 'user-edit-submit';
+  submitBtn.textContent = '保存并重新生成';
+  btnRow.append(cancelBtn, submitBtn);
+  box.append(textarea, btnRow);
+  userEl.appendChild(box);
+  textarea.focus();
+
+  const restore = () => {
+    box.remove();
+    bubble.hidden = false;
+    if (actions) actions.hidden = false;
+  };
+  cancelBtn.addEventListener('click', restore);
+  textarea.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      submitBtn.click();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      restore();
+    }
+  });
+  submitBtn.addEventListener('click', () => {
+    const nextText = textarea.value.trim();
+    if (!nextText) return;
+    restore();
+    const messageId = Number(userEl.dataset.messageId);
+    removeFollowingMessages(userEl);
+    conversationAsk(null, { editMessageId: messageId, overrideQuestion: nextText });
+  });
+}
+
+function regenerateFromAssistant(assistantEl) {
+  if (!assistantEl || askController || conversationSwitchBusy) return;
+  let cursor = assistantEl.previousElementSibling;
+  while (cursor && !cursor.classList.contains('user')) cursor = cursor.previousElementSibling;
+  if (!cursor) {
+    showMessage('未找到对应的提问，请重新输入。');
+    return;
+  }
+  const userId = Number(cursor.dataset.messageId) || null;
+  const userText = (cursor.dataset.rawContent || cursor.querySelector('.chat-bubble')?.textContent || '').trim();
+  if (!userText) return;
+  removeFollowingMessages(cursor);
+  conversationAsk(null, { retryUserMessageId: userId, overrideQuestion: userText });
+}
+
+window.MathChat = { regenerateFromAssistant, openInlineUserEdit, inspectAssistantMessage, saveMessageAsNote };
 
 $('chatTimeline').addEventListener('click', (event) => {
   const example = event.target.closest('[data-example-prompt]');
@@ -719,13 +1010,14 @@ function conversationTime(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 }
 
-function appendChatMessage(message, pending = false) {
+function appendChatMessage(message, pending = false, insertBeforeEl = null) {
   const timeline = $('chatTimeline');
   if (!timeline) return null;
   timeline.querySelector('.chat-welcome')?.remove();
   const item = document.createElement('article');
   item.className = `chat-message ${message.role === 'user' ? 'user' : 'assistant'}${pending ? ' pending' : ''}`;
   item.dataset.messageId = message.id || '';
+  item.dataset.rawContent = message.content || '';
   const label = document.createElement('span');
   label.className = 'chat-message-label';
   label.textContent = message.role === 'user' ? 'YOU' : 'MATH AGENT';
@@ -733,19 +1025,23 @@ function appendChatMessage(message, pending = false) {
   bubble.className = 'chat-bubble';
   bubble.innerHTML = renderChatMarkdown(message.content || '');
   item.append(label, bubble);
-  if (message.created_at) {
-    const meta = document.createElement('small');
-    meta.className = 'chat-message-meta';
-    meta.textContent = conversationTime(message.created_at);
-    item.appendChild(meta);
+  if (!pending) {
+    if (message.role === 'user') attachUserMessageActions(item, message);
+    else decorateAssistantMessage(item, message);
   }
-  timeline.appendChild(item);
-  timeline.scrollTop = timeline.scrollHeight;
+  if (insertBeforeEl && insertBeforeEl.parentElement === timeline) {
+    timeline.insertBefore(item, insertBeforeEl);
+  } else {
+    timeline.appendChild(item);
+  }
+  scrollTimelineToBottom(pending || message.role === 'user');
   if (!pending && message.role !== 'user') typesetMath(bubble);
   return item;
 }
 
 function renderConversation(data) {
+  messageStore.clear();
+  inspectedMessageId = null;
   $('chatTimeline').replaceChildren();
   $('conversationTitle').textContent = data.conversation.title || '新的数学对话';
   const messages = data.messages || [];
@@ -756,6 +1052,8 @@ function renderConversation(data) {
     return;
   }
   messages.forEach(message => appendChatMessage(message));
+  const lastInspected = [...document.querySelectorAll('#chatTimeline .chat-message.assistant')].reverse().find(el => el.dataset.answerId);
+  if (lastInspected) markInspectedElement(lastInspected);
 }
 
 function clearRestoredAnswer() {
@@ -775,21 +1073,9 @@ function restoreConversationAnswer(messages) {
     clearRestoredAnswer();
     return;
   }
+  syncInspectorWithAssistant(assistant);
   const metadata = assistant.metadata || {};
-  lastAskResult = {
-    answer: assistant.content,
-    answer_id: assistant.answer_id,
-    request_id: assistant.request_id,
-    ...metadata,
-  };
-  renderAnswer(assistant.content);
-  renderKnowledgeSources(metadata.knowledge_sources || []);
-  renderAgentEvidence(metadata.agent_tool_evidence || []);
-  renderAgentTaskEvents(assistant.request_id);
-  showFormulaFixes(metadata.formula_fixes || []);
-  renderConcepts(metadata.concepts || []);
-  if (metadata.knowledge_graph && window.MathWorkspace?.view !== 'graph') renderGraph(metadata.knowledge_graph);
-  $('answerStatus').textContent = '已恢复历史回答 · ' + (metadata.answer_source === 'exact_calculus_tool' ? '受限多项式精确计算' : metadata.teaching_mode === 'hint' ? '教学提示' : '数学正确性未验证');
+  $('answerStatus').textContent = '已恢复历史回答 · ' + (metadata.answer_source === 'exact_calculus_tool' ? '受限多项式精确计算' : metadata.teaching_mode === 'hint' ? '教学提示' : sourceBadgeInfo(metadata).text);
 }
 
 async function loadConversationList() {
@@ -938,48 +1224,117 @@ async function deleteActiveConversation() {
   window.addEventListener('blur', () => close());
 })();
 
-async function requestConversationStream(question, signal) {
-  const response = await fetch(`${API}/conversations/${activeConversationId}/messages/stream`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: question, teaching_mode: window.MathWorkspace?.mode === 'hint' ? 'hint' : 'explain', automatic_verification: Boolean($('agentMode')?.checked) }), signal });
-  if (!response.ok) { const data = await response.json(); throw new Error(data.detail || '请求失败'); }
+async function requestConversationStream(question, signal, streamState, options = {}) {
+  const deepThinking = $('deepThinkingToggle')?.getAttribute('aria-pressed') === 'true' && window.MathWorkspace?.mode !== 'hint';
+  const payload = {
+    content: question,
+    teaching_mode: window.MathWorkspace?.mode === 'hint' ? 'hint' : 'explain',
+    automatic_verification: Boolean($('agentMode')?.checked),
+    deep_thinking: deepThinking,
+  };
+  if (options.retryUserMessageId) payload.retry_user_message_id = options.retryUserMessageId;
+  if (options.editMessageId) payload.edit_message_id = options.editMessageId;
+
+  const response = await fetch(`${API}/conversations/${activeConversationId}/messages/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!response.ok) {
+    let detail = '请求失败';
+    try { detail = (await response.json()).detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+
+  const timeline = $('chatTimeline');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let assistantItem = null;
-  let result = null;
-  while (true) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true });
-    const frames = buffer.split('\n\n');
-    buffer = frames.pop();
-    for (const frame of frames) {
-      const event = frame.match(/event: (.+)/)?.[1];
-      const raw = frame.split('\n').find(line => line.startsWith('data: '));
-      if (!raw) continue;
-      const data = JSON.parse(raw.slice(6));
-      if (event === 'user') appendChatMessage(data);
-      if (event === 'token') {
-        if (!assistantItem) assistantItem = appendChatMessage({ role: 'assistant', content: '' }, true);
-        const bubble = assistantItem.querySelector('.chat-bubble');
-        bubble.textContent += data.text || '';
-        $('chatTimeline').scrollTop = $('chatTimeline').scrollHeight;
-        $('answerStatus').textContent = '正在输出';
+  let resultPayload = null;
+  let renderTimer = 0;
+
+  const flushMarkdown = () => {
+    renderTimer = 0;
+    const bubble = streamState.assistantItem?.querySelector('.chat-bubble');
+    if (!bubble) return;
+    bubble.innerHTML = renderChatMarkdown(streamState.rawText);
+    scrollTimelineToBottom(false);
+  };
+
+  const scheduleMarkdown = () => {
+    if (renderTimer) return;
+    renderTimer = window.setTimeout(flushMarkdown, 75);
+  };
+
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop();
+      for (const frame of frames) {
+        const event = frame.match(/event: (.+)/)?.[1]?.trim();
+        const raw = frame.split('\n').find(line => line.startsWith('data: '));
+        if (!raw) continue;
+        const data = JSON.parse(raw.slice(6));
+        if (event === 'user') {
+          streamState.savedUserMessageId = data.id;
+          const existingUser = data.id ? timeline.querySelector(`.chat-message.user[data-message-id="${data.id}"]`) : null;
+          if (existingUser) {
+            existingUser.dataset.rawContent = data.content || '';
+            const bubble = existingUser.querySelector('.chat-bubble');
+            if (bubble) bubble.innerHTML = renderChatMarkdown(data.content || '');
+            messageStore.set(String(data.id), data);
+          } else {
+            appendChatMessage(data, false, streamState.assistantItem);
+          }
+        }
+        if (event === 'progress') {
+          const stage = data.stage || '正在处理…';
+          streamState.setStage(stage);
+          $('answerStatus').textContent = stage;
+        }
+        if (event === 'reasoning') {
+          if (!streamState.reasoningBox) {
+            streamState.reasoningBox = buildReasoningBlock('', true, true);
+            const bubble = streamState.assistantItem.querySelector('.chat-bubble');
+            streamState.assistantItem.insertBefore(streamState.reasoningBox, bubble);
+          }
+          const body = streamState.reasoningBox.querySelector('.msg-reasoning-body');
+          body.textContent += data.text || '';
+          body.scrollTop = body.scrollHeight;
+          streamState.setStage('深度思考中');
+          $('answerStatus').textContent = '深度思考中';
+        }
+        if (event === 'token') {
+          streamState.rawText += data.text || '';
+          streamState.setStage('正在输出推导');
+          $('answerStatus').textContent = '正在输出';
+          scheduleMarkdown();
+        }
+        if (event === 'result') {
+          resultPayload = data;
+        }
+        if (event === 'error') {
+          const err = new Error(data.detail || '生成失败');
+          err.errorCode = data.error_code;
+          err.userMessageId = data.user_message_id || streamState.savedUserMessageId;
+          throw err;
+        }
       }
-      if (event === 'result') {
-        result = data.result;
-        if (assistantItem) assistantItem.remove();
-        appendChatMessage(data.assistant_message);
-      }
-      if (event === 'error') throw new Error(data.detail || '生成失败');
     }
+  } finally {
+    if (renderTimer) clearTimeout(renderTimer);
   }
-  if (!result) throw new Error('未收到完整回答');
-  return result;
+  if (!resultPayload) throw new Error('流式连接意外中断，未收到完整回答');
+  return resultPayload;
 }
 
-async function conversationAsk(event) {
-  event.preventDefault();
-  const question = $('question').value.trim();
+async function conversationAsk(event, options = {}) {
+  if (event) event.preventDefault();
+  const question = (options.overrideQuestion ?? $('question').value).trim();
   if (!question || !activeConversationId || conversationSwitchBusy || askController) return;
   clearMessage();
   window.MathWorkspace?.rememberQuestion(question);
@@ -990,35 +1345,123 @@ async function conversationAsk(event) {
   $('cancelAskButton').classList.remove('hidden');
   $('answerStatus').textContent = '结合上下文推理中';
   if ($('answerFeedback')) $('answerFeedback').hidden = true;
-  $('chatContextStatus').textContent = '正在保存并构建上下文…';
-  try {
-    const data = await requestConversationStream(question, askController.signal);
-    lastAskResult = data;
-    renderAnswer(data.answer);
-    renderKnowledgeSources(data.knowledge_sources);
-    renderAgentEvidence(data.agent_tool_evidence);
-    renderAgentTaskEvents(data.request_id);
-    renderConcepts(data.concepts || []);
-    if (data.knowledge_graph && data.teaching_mode !== 'hint') renderGraph(data.knowledge_graph);
-    const completeness = data.answer_quality?.completeness_score ?? data.answer_quality?.score;
-    const sourceStatus = {
-      tool_boundary: (data.agent_tool_evidence || []).some(item => item.status === 'needs_clarification' || item.result?.status === 'needs_clarification') ? '等待补充条件' : '工具范围未覆盖',
-      exact_calculus_tool: '本地精确计算完成 · 仅覆盖工具声明范围',
-      polynomial_identity_tool: '多项式恒等式检查完成 · 仅覆盖工具声明范围',
-      local_fallback: '本地数学推导完成',
-      tutor_hint: '一级提示已生成 · 供你继续尝试',
-      local_hint: '本地一级提示 · 供你继续尝试',
-    };
-    const controlledSource = ['tool_boundary', 'exact_calculus_tool', 'polynomial_identity_tool'].includes(data.answer_source);
-    $('answerStatus').textContent = (sourceStatus[data.answer_source] || '本轮推理完成') + (controlledSource || completeness == null ? '' : ` · 完整度 ${Math.round(completeness * 100)}% · 数学正确性未验证`);
-    $('chatContextStatus').textContent = '本轮内容已保存到对话上下文';
+  $('chatContextStatus').textContent = '正在准备上下文并连接模型…';
+
+  // Remove stale transient retry/error cards from the end of timeline
+  $('chatTimeline')?.querySelectorAll('.chat-error-card, .chat-stopped-bar').forEach(el => {
+    const msg = el.closest('.chat-message');
+    if (msg && !msg.dataset.answerId) msg.remove();
+    else el.remove();
+  });
+
+  const pendingItem = appendChatMessage({ role: 'assistant', content: '' }, true);
+  const stageBar = document.createElement('div');
+  stageBar.className = 'stream-stage-bar';
+  stageBar.innerHTML = '<span class="stage-dot" aria-hidden="true"></span><span class="stage-label">正在连接 DeepSeek…</span><span class="stage-elapsed">0.0s</span>';
+  pendingItem.insertBefore(stageBar, pendingItem.querySelector('.chat-bubble'));
+  const stageLabel = stageBar.querySelector('.stage-label');
+  const stageElapsed = stageBar.querySelector('.stage-elapsed');
+  const startedAt = performance.now();
+  const elapsedTimer = window.setInterval(() => {
+    stageElapsed.textContent = `${((performance.now() - startedAt) / 1000).toFixed(1)}s`;
+  }, 100);
+
+  const streamState = {
+    assistantItem: pendingItem,
+    rawText: '',
+    reasoningBox: null,
+    savedUserMessageId: options.retryUserMessageId || options.editMessageId || null,
+    setStage(text) { stageLabel.textContent = text; },
+  };
+
+  if (!options.retryUserMessageId && !options.editMessageId && !options.overrideQuestion) {
     $('question').value = '';
+    $('question').style.height = '';
+  }
+
+  try {
+    const payload = await requestConversationStream(question, askController.signal, streamState, options);
+    const data = payload.result;
+    const assistantMsg = payload.assistant_message || {
+      id: '',
+      role: 'assistant',
+      content: data.answer,
+      answer_id: data.answer_id,
+      request_id: data.request_id,
+      metadata: { ...data },
+    };
+
+    pendingItem.classList.remove('pending');
+    stageBar.remove();
+    if (streamState.reasoningBox) {
+      streamState.reasoningBox.classList.remove('is-streaming');
+      streamState.reasoningBox.open = false;
+      const summary = streamState.reasoningBox.querySelector('summary');
+      if (summary) summary.textContent = '深度思考过程';
+    }
+    if (assistantMsg.id) pendingItem.dataset.messageId = String(assistantMsg.id);
+    const bubble = pendingItem.querySelector('.chat-bubble');
+    bubble.innerHTML = renderChatMarkdown(assistantMsg.content || '');
+    typesetMath(bubble);
+    decorateAssistantMessage(pendingItem, assistantMsg);
+    scrollTimelineToBottom(false);
+
+    lastAskResult = data;
+    syncInspectorWithAssistant(assistantMsg, pendingItem);
+    if (data.knowledge_graph && data.teaching_mode !== 'hint') renderGraph(data.knowledge_graph);
+
+    const completeness = data.answer_quality?.completeness_score ?? data.answer_quality?.score;
+    const badge = sourceBadgeInfo({ ...data, deep_thinking: data.deep_thinking });
+    const controlledSource = ['tool_boundary', 'exact_calculus_tool', 'polynomial_identity_tool', 'exact_tool'].includes(data.answer_source) || data.teaching_mode === 'hint';
+    $('answerStatus').textContent = badge.text + (controlledSource || completeness == null ? '' : ` · 完整度 ${Math.round(completeness * 100)}%`);
+    $('chatContextStatus').textContent = '本轮内容已保存到对话上下文';
     loadConversationList();
   } catch (error) {
-    $('chatContextStatus').textContent = '本轮未完成保存';
-    if (error.name === 'AbortError') { $('answerStatus').textContent = '已停止生成'; showMessage('推理已停止。'); }
-    else { $('answerStatus').textContent = '生成失败'; showMessage(`暂时无法完成本轮对话：${error.message}`); }
+    pendingItem.classList.remove('pending');
+    stageBar.remove();
+    if (streamState.reasoningBox) {
+      streamState.reasoningBox.classList.remove('is-streaming');
+      streamState.reasoningBox.open = false;
+    }
+    const retryUserId = error.userMessageId || streamState.savedUserMessageId;
+    if (error.name === 'AbortError') {
+      $('answerStatus').textContent = '已停止生成';
+      $('chatContextStatus').textContent = '已停止生成（可点击重试继续）';
+      const bubble = pendingItem.querySelector('.chat-bubble');
+      if (streamState.rawText.trim()) {
+        bubble.innerHTML = renderChatMarkdown(streamState.rawText);
+        pendingItem.dataset.rawContent = streamState.rawText;
+        typesetMath(bubble);
+      } else {
+        bubble.innerHTML = '<p class="muted">本轮推理已停止，尚未产出正文。</p>';
+      }
+      const stoppedBar = document.createElement('div');
+      stoppedBar.className = 'chat-stopped-bar';
+      stoppedBar.innerHTML = '<span>已停止生成</span><button type="button" class="inline-retry-btn">重新生成</button>';
+      stoppedBar.querySelector('button').addEventListener('click', () => {
+        pendingItem.remove();
+        conversationAsk(null, { retryUserMessageId: retryUserId || undefined, overrideQuestion: question });
+      });
+      pendingItem.appendChild(stoppedBar);
+      showMessage('推理已停止。');
+    } else {
+      $('answerStatus').textContent = '生成失败';
+      $('chatContextStatus').textContent = retryUserId ? '提问已保存，可直接点击重试' : '发送失败，已保留输入内容';
+      if (!retryUserId && !options.overrideQuestion) $('question').value = question;
+      const bubble = pendingItem.querySelector('.chat-bubble');
+      bubble.innerHTML = '';
+      const errCard = document.createElement('div');
+      errCard.className = 'chat-error-card';
+      errCard.innerHTML = `<strong>未能完成回答</strong><p>${escapeHtml(error.message || '网络或模型服务异常')}</p><button type="button" class="inline-retry-btn">重试本轮</button>`;
+      errCard.querySelector('button').addEventListener('click', () => {
+        pendingItem.remove();
+        conversationAsk(null, { retryUserMessageId: retryUserId || undefined, overrideQuestion: question });
+      });
+      bubble.appendChild(errCard);
+      showMessage(`暂时无法完成本轮对话：${error.message}`);
+    }
   } finally {
+    window.clearInterval(elapsedTimer);
     askController = null;
     window.MathNotes?.sync();
     setConversationSwitchBusy(false);
@@ -1165,36 +1608,63 @@ async function runAgentWorkflow(options = {}) {
     if (data.status === 'needs_clarification') localStorage.setItem('math-agent-pending-task', data.request_id);
     else localStorage.removeItem('math-agent-pending-task');
     renderAgentClarification(data);
-    const traceText = (data.trace || []).map((step, index) => {
+    const actionNames = {
+      retrieve_knowledge: '检索本地知识库',
+      exact_arithmetic: '精确算术计算',
+      exact_calculus: '精确符号微积分',
+      polynomial_identity: '多项式恒等式校验',
+      counterexample_search: '有限范围反例搜索',
+      lean_check: 'Lean 模板检查',
+      draft_proof: '生成证明草稿',
+      review_proof: '证明结构审查',
+      revise_answer: '修订证明',
+      review_revise_review: '审查与一次修订',
+      request_clarification: '等待补充条件',
+      stop_inconclusive: '依据不足停止',
+    };
+    const statusLabels = {
+      completed_with_evidence: { text: '已得出受控工具证据', cls: 'is-good' },
+      refuted: { text: '已找到反例或证伪', cls: 'is-warn' },
+      needs_clarification: { text: '需要补充题目条件', cls: 'is-wait' },
+      budget_exhausted: { text: '达到步数/时间预算', cls: 'is-wait' },
+      failed: { text: '执行出现异常', cls: 'is-err' },
+      inconclusive: { text: '暂无法得出最终结论', cls: 'is-wait' },
+    };
+    const statusMeta = statusLabels[data.status] || { text: data.status, cls: 'is-wait' };
+    const stepCardsHtml = (data.trace || []).map((step, index) => {
       const result = step.result || {};
       const line = result.evidence_type === 'symbolic_derivative' ? `d/d${result.variable} (${formatAgentPolynomial(result.expression)}) = ${formatAgentPolynomial(result.derivative)}`
         : result.evidence_type === 'exact_definite_integral' ? `∫[${result.lower}, ${result.upper}] (${formatAgentPolynomial(result.expression)}) d${result.variable} = ${result.value}；原函数：${formatAgentPolynomial(result.antiderivative)}`
-        : result.evidence_type === 'polynomial_identity' ? `${result.identity ? '恒等成立（全部系数比较）' : '不是恒等式'}：${formatAgentPolynomial(result.left)} 与 ${formatAgentPolynomial(result.right)}；左侧减右侧：${formatAgentPolynomial(result.difference)}。范围：有理数系数多项式，变量 x 为实数。`
+        : result.evidence_type === 'polynomial_identity' ? `${result.identity ? '恒等成立（全部系数比较）' : '不是恒等式'}：${formatAgentPolynomial(result.left)} 与 ${formatAgentPolynomial(result.right)}；左侧减右侧：${formatAgentPolynomial(result.difference)}。`
         : result.status === 'computed' ? `${result.expression} = ${result.value}`
         : result.status === 'counterexample_found' ? `找到反例：${JSON.stringify(result.counterexample)}`
-        : result.proof ? `证明草稿（未验证）：\n${result.proof}`
+        : result.proof ? `证明草稿（未验证）：${result.proof}`
         : result.status === 'needs_clarification' ? `需要补充：${formatMissingAgentParameters(result.missing || result.missing_parameters || [])}`
         : result.message || result.assumptions || result.status || '已执行';
-      return `${index + 1}. ${step.action}：${line}`;
-    }).join('\n\n');
-    const failureText = data.error ? `\n\n执行异常：${data.error}` : '';
-    const attempt = data.failed_attempt;
-    const failedInputText = attempt ? `\n失败动作：${attempt.action}；输入：${JSON.stringify(attempt.parameters)}；耗时：${attempt.duration_seconds} 秒。该尝试没有产生成功验证证据。` : '';
+      return `<article class="agent-step-card"><div class="agent-step-head"><b>步骤 ${index + 1} · ${escapeHtml(actionNames[step.action] || step.action)}</b><span>${step.duration_seconds != null ? `${Number(step.duration_seconds).toFixed(2)}s` : ''}</span></div><div class="agent-step-body">${renderChatMarkdown(line)}</div></article>`;
+    }).join('') || '<p class="muted">没有产生执行步骤。</p>';
     const stopReasons = { step_budget: '已达到本次任务的步骤上限，现有结果仍未完成目标。', elapsed_time_budget: '已达到动作间时间预算，未再启动下一步；正在执行的动作不受此预算中断。', repeated_action: '规划器重复提出了相同动作和参数，已停止重复执行；已有轨迹保留，目标尚未完成。' };
-    const stopText = data.stop_reason ? `\n\n停止原因：${stopReasons[data.stop_reason] || data.stop_reason}` : '';
-    const budgetText = data.budget ? `\n执行预算：最多 ${data.budget.max_steps} 步，动作间时间预算 ${Number(data.budget.max_elapsed_seconds).toFixed(3)} 秒；本轮已耗时 ${data.budget.elapsed_seconds} 秒。` : '';
-    renderAnswer(`Agent 状态：${data.status}\n\n${traceText || '没有产生执行步骤。'}${failureText}${failedInputText}${stopText}${budgetText}\n\n工具结果不等同于完整数学证明。`);
+    const stopHtml = data.stop_reason ? `<div class="agent-note">停止原因：${escapeHtml(stopReasons[data.stop_reason] || data.stop_reason)}</div>` : '';
+    const attempt = data.failed_attempt;
+    const failureHtml = `${data.error ? `<div class="agent-note is-err">执行异常：${escapeHtml(data.error)}</div>` : ''}${attempt ? `<div class="agent-note is-err">失败动作：${escapeHtml(attempt.action)} · 耗时 ${escapeHtml(String(attempt.duration_seconds))}s</div>` : ''}`;
+    const budgetHtml = data.budget ? `<div class="agent-budget">最多 ${data.budget.max_steps} 步 · 预算 ${Number(data.budget.max_elapsed_seconds).toFixed(1)}s · 已耗时 ${data.budget.elapsed_seconds}s</div>` : '';
+    $('answer').classList.remove('empty-state');
+    $('answer').innerHTML = `<div class="agent-trace-wrap"><div class="agent-trace-status"><span class="agent-status-pill ${statusMeta.cls}">${escapeHtml(statusMeta.text)}</span><small>${escapeHtml(data.status)}</small></div><div class="agent-trace-cards">${stepCardsHtml}</div>${failureHtml}${stopHtml}${budgetHtml}<p class="agent-disclaimer">工具结果仅覆盖其显式处理的范围，不等同于完整数学证明。</p></div>`;
+    typesetMath($('answer'));
+    lastAskResult = null;
+    syncAnswerFeedback();
+    window.MathNotes?.sync();
     const evidence = (data.evidence || []).map(item => ({ ...item.result, ...item, status: item.status || item.result?.status }));
     renderAgentEvidence(evidence);
     renderAgentTaskEvents(data.request_id);
     const outcomeLabel = data.status === 'failed' ? 'Agent 执行失败' : data.status === 'completed_with_evidence' ? 'Agent 检查完成' : data.status === 'refuted' ? 'Agent 已否定原命题' : data.status === 'budget_exhausted' ? 'Agent 预算耗尽' : data.status === 'needs_clarification' ? 'Agent 等待补充条件' : 'Agent 已停止';
-    $('answerStatus').textContent = `${outcomeLabel} · ${data.steps || 0} 步 · ${data.status}`;
+    $('answerStatus').textContent = `${outcomeLabel} · ${data.steps || 0} 步`;
   } catch (error) {
     $('answerStatus').textContent = 'Agent 执行失败';
     showMessage(`受控 Agent 未能完成：${error.message}`);
   } finally {
     button.disabled = false;
-    button.innerHTML = '运行 Agent 步骤 <span>⟳</span>';
+    button.textContent = '查看计算步骤';
   }
 }
 

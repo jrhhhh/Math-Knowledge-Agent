@@ -12,6 +12,15 @@
 的智能数学学习助手。
 
 
+## 近期功能与入口
+
+| 入口 | 可以做什么 |
+| --- | --- |
+| 图谱 | 从学科进入主题和局部知识网络，通过面包屑返回。也可搜索已保存的知识点、打开关系网络和知识卡片。[图谱交互与性能记录](docs/graph-performance.md) |
+| 知识卡片 → 进入学习工作台 | 查看知识说明、关联知识、教材片段、笔记和最近讨论。显式选用教材片段后，可把问题及上下文填入学习对话，或预填习题目标和笔记草稿。[工作台使用与实测](docs/concept-workbench.md) |
+| 实验 | 数学分析包含导数、积分、级数和二元函数实验。高等代数包含矩阵变换、方程组、二次型、SVD 和矩阵迭代。计算由本地后端执行，有限采样图和数值近似用于观察。[实验清单与接口](docs/math-lab-exploration.md) · [级数与曲面说明](docs/series-surface-lab.md) |
+| 图谱／学习笔记 → 导出到 Obsidian | 选择知识图谱、学习笔记或两者，下载 Markdown ZIP。[打开导出的 Obsidian 仓库](#在-obsidian-浏览知识库) |
+
 ## Project Status
 
 Current Version: v0.6
@@ -175,7 +184,7 @@ CI 还会使用无头 Chromium 检查公式测试页的 MathJax 实际渲染结�
 - 可持续追问的会话工作台：保存消息、自动压缩旧上下文并恢复历史对话
 - 响应式布局与移动端适配
 - motion-first 视觉层：滚动进度、指针响应背景轨迹、渐进式内容揭示和 reduced-motion 兼容
-- 独立知识库检索面板：按关键词和知识类型筛选，查看详情、加载关系网络并带入当前对话
+- 知识点检索集中在「图谱」页；「笔记与资料」提供学习笔记和教材资料
 - 知识图谱节点知识卡片：点击节点打开可拖动浮层，不会跳转到对话区域
 - 对话历史只展示已有消息的对话；空对话不会出现在历史列表
 - 切换历史对话时恢复最近回答的教材出处、受控验证证据、Agent 过程、相关概念、图谱和反馈上下文
@@ -317,15 +326,18 @@ Clone repository:
 
 ```bash
 git clone https://github.com/jrhhhh/Math-Knowledge-Agent.git
-进入 backend:
-```bash
 cd Math-Knowledge-Agent/backend
 python3 -m venv .venv
-./.venv/bin/pip install fastapi uvicorn sqlalchemy openai python-dotenv
+./.venv/bin/python -m pip install -r requirements.txt
+```
+
+在 `backend/.env` 配置 `DEEPSEEK_API_KEY`，然后启动后端：
+
+```bash
 ./.venv/bin/python -m uvicorn app.main:app --reload
 ```
-打开：
-http://127.0.0.1:8000/docs
+
+接口文档位于 [localhost:8000/docs](http://127.0.0.1:8000/docs)。
 
 前端另开一个终端启动：
 
@@ -338,21 +350,23 @@ python3 -m http.server 5500
 
 ## Verification
 
-运行图谱工作流测试：
+从项目根目录运行前端测试，再进入后端目录检查图谱和数学实验：
 
 ```bash
+node --test frontend/tests/*.cjs
 cd backend
-./.venv/bin/python -m unittest tests.test_graph_workflow -v
+./.venv/bin/python -m unittest tests.test_graph_workflow tests.test_graph_navigation tests.test_math_lab_explore tests.test_math_lab_extra -v
 ```
 
 运行浏览器冒烟测试（需先启动前后端，并安装 Playwright）：
 
 ```bash
 npm install --no-save playwright
+npx playwright install chromium
 node scripts/browser_smoke.mjs
 ```
 
-浏览器冒烟测试会验证 MathJax 渲染、对话工作台、空对话不进入历史列表、知识点检索和知识卡片交互。
+浏览器冒烟脚本覆盖 MathJax、对话历史、知识卡片和部分数学实验。脚本会通过 API 写入测试数据，请连接测试数据库。
 
 ## Roadmap
 Phase 1: Backend Foundation
@@ -406,4 +420,6 @@ jrhhhh
 
 在图谱或「笔记与资料 → 学习笔记」中点击「导出到 Obsidian」，选择要打包的内容并下载 ZIP。将 ZIP 解压到独立文件夹，在 Obsidian 中选择「打开本地仓库」并选中该文件夹，再打开「知识库索引」。
 
-导出的是当前已保存的知识图谱和学习笔记快照。知识点页面保留关系方向，可以在 Obsidian 用反向链接和关系图浏览。学习笔记包含收藏、归档和来源快照。修改 Obsidian 里的 Markdown 不会回写 Math-Agent。重新导出时可解压到新的文件夹，保留自己的编辑。
+导出的是当前已保存的知识图谱和学习笔记快照。知识点页面保留关系方向，可以在 Obsidian 用反向链接和关系图浏览。学习笔记包含收藏、归档和来源快照。修改 Obsidian 里的 Markdown 不会回写 Math-Agent。重新导出时可解压到新的文件夹，保留自己的编辑。当前导出包用于在 Obsidian 中浏览，Math-Agent 工作台内显示的是自身的知识图谱。
+
+浏览器验收覆盖 1440px 和 390px 下的导出入口、内容选择、失败重试和下载。实际 ZIP 已解包核对索引链接、同名知识点链接、公式原文和来源快照。Obsidian 客户端内的公式渲染和关系图尚未实测。

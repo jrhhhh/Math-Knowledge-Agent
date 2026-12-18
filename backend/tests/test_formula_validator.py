@@ -17,6 +17,17 @@ class FormulaValidatorTests(unittest.TestCase):
         self.assertEqual(fixed, r"结论：$x=1$")
         self.assertEqual(len(changes), 1)
 
+    def test_detects_and_repairs_paren_and_bracket_delimiters(self):
+        self.assertFalse(validate_formula(r"由 \(f(x)=x^2")["valid"])
+        fixed_inline, inline_changes = repair_formula(r"由 \(f(x)=x^2")
+        self.assertEqual(fixed_inline, r"由 \(f(x)=x^2\)")
+        self.assertEqual(len(inline_changes), 1)
+
+        self.assertFalse(validate_formula(r"\[x^2 + 1 = 0")["valid"])
+        fixed_display, display_changes = repair_formula(r"\[x^2 + 1 = 0")
+        self.assertEqual(fixed_display, r"\[x^2 + 1 = 0\]")
+        self.assertEqual(len(display_changes), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
