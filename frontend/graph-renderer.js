@@ -1,7 +1,7 @@
 /* Bounded static SVG renderer: no per-edge animation, no force simulation. */
 (() => {
  const root=document.getElementById('graphCanvas'),NS='http://www.w3.org/2000/svg';
- let svg=null,nodes=[],byId=new Map(),points=new Map(),adjacent=new Map(),ranked=[],base=null,focused=null,frame=0,revision=0;
+ let svg=null,nodes=[],byId=new Map(),points=new Map(),adjacent=new Map(),ranked=[],base=null,focused=null,selectedId=null,frame=0,revision=0;
  const el=(name,attrs={})=>{const node=document.createElementNS(NS,name);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,String(v)));return node;};
  function drawLabels(){
   frame=0;if(!svg?.isConnected||!root.getClientRects().length)return;
@@ -22,21 +22,30 @@
  const observer=new MutationObserver(refresh);
  function highlight(id){
   if(!svg)return;focused=id;const group=svg.querySelector('.fast-graph-focus');group.replaceChildren();if(!id)return;
-  const p=points.get(id),node=byId.get(id);if(!p||!node)return;const view=svg.viewBox.baseVal,rect=svg.getBoundingClientRect(),pixelScale=Math.max(.01,Math.min(rect.width/view.width,rect.height/view.height)),offset=12/pixelScale;
-  const path=(adjacent.get(id)||[]).map(other=>{const q=points.get(other);return `M${p.x} ${p.y}L${q.x} ${q.y}`;}).join('');
-  group.append(el('path',{d:path,stroke:'#b4e4ff','stroke-width':1.5,fill:'none','vector-effect':'non-scaling-stroke'}),el('circle',{cx:p.x,cy:p.y,r:9/pixelScale,stroke:'#e4f5ff','stroke-width':2,fill:'none','vector-effect':'non-scaling-stroke'}));
+  const sid=String(id),p=points.get(sid),node=byId.get(sid);if(!p||!node)return;const view=svg.viewBox.baseVal,rect=svg.getBoundingClientRect(),pixelScale=Math.max(.01,Math.min(rect.width/view.width,rect.height/view.height)),offset=12/pixelScale;
+  const path=(adjacent.get(sid)||[]).map(other=>{const q=points.get(other);return `M${p.x} ${p.y}L${q.x} ${q.y}`;}).join('');
+  group.append(el('path',{d:path,stroke:'#b4e4ff','stroke-width':1.5,fill:'none','vector-effect':'non-scaling-stroke'}),el('circle',{cx:p.x,cy:p.y,r:10/pixelScale,stroke:'#70c4ff','stroke-width':2.5,fill:'rgba(112,196,255,0.14)','vector-effect':'non-scaling-stroke'}));
   const text=el('text',{x:p.x+(p.x>view.x+view.width*.6?-offset:offset),y:p.y-offset,'text-anchor':p.x>view.x+view.width*.6?'end':'start','font-size':13/pixelScale,fill:'#fff','paint-order':'stroke',stroke:'#07111f','stroke-width':5});text.textContent=node.name;group.append(text);
  }
+ function selectNode(id){
+  selectedId=id?String(id):null;
+  svg?.querySelectorAll('.fast-graph-node.is-selected').forEach(el=>el.classList.remove('is-selected'));
+  if(selectedId){
+   const nodeEl=svg?.querySelector(`[data-graph-node-id="${CSS.escape(selectedId)}"]`);
+   nodeEl?.classList.add('is-selected');
+  }
+  highlight(selectedId);
+ }
  root.addEventListener('pointerover',event=>{const target=event.target.closest('[data-graph-node-id]');if(target)highlight(target.dataset.graphNodeId);});
- root.addEventListener('pointerout',event=>{if(event.target.closest('[data-graph-node-id]')&&!event.relatedTarget?.closest?.('[data-graph-node-id]'))highlight(null);});
+ root.addEventListener('pointerout',event=>{if(event.target.closest('[data-graph-node-id]')&&!event.relatedTarget?.closest?.('[data-graph-node-id]'))highlight(selectedId);});
  root.addEventListener('focusin',event=>{const target=event.target.closest('[data-graph-node-id]');if(target)highlight(target.dataset.graphNodeId);});
- root.addEventListener('focusout',()=>highlight(null));
- function activate(event){const target=event.target.closest('[data-graph-node-id]');if(!target)return;if(event.type==='keydown'&&!['Enter',' '].includes(event.key))return;if(event.type==='keydown')event.preventDefault();const node=byId.get(target.dataset.graphNodeId);if(node)window.openGraphConceptCard(node);}
+ root.addEventListener('focusout',()=>highlight(selectedId));
+ function activate(event){const target=event.target.closest('[data-graph-node-id]');if(!target)return;if(event.type==='keydown'&&!['Enter',' '].includes(event.key))return;if(event.type==='keydown')event.preventDefault();const node=byId.get(target.dataset.graphNodeId);if(node){selectNode(node.id);window.openGraphConceptCard(node);}}
  root.addEventListener('click',activate);root.addEventListener('keydown',activate);
  new ResizeObserver(refresh).observe(root);
  document.addEventListener('visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(frame);frame=0;}else refresh();});
  document.addEventListener('workspacechange',refresh);
- window.MathGraphRenderer={refresh,clear(){observer.disconnect();cancelAnimationFrame(frame);frame=0;svg=null;nodes=[];byId.clear();points.clear();adjacent.clear();ranked=[];},render(graph,colors){
+ window.MathGraphRenderer={refresh,selectNode,clearSelection(){selectNode(null);},clear(){observer.disconnect();cancelAnimationFrame(frame);frame=0;svg=null;nodes=[];byId.clear();points.clear();adjacent.clear();ranked=[];selectedId=null;},render(graph,colors){
   const started=performance.now();revision++;observer.disconnect();cancelAnimationFrame(frame);frame=0;focused=null;
   nodes=graph.nodes||[];byId=new Map(nodes.map(node=>[String(node.id),node]));points=new Map();adjacent=new Map(nodes.map(node=>[String(node.id),[]]));
   const edges=(graph.edges||[]).filter(e=>byId.has(String(e.source))&&byId.has(String(e.target)));
@@ -53,7 +62,7 @@
   nodes.forEach(node=>{const p=points.get(String(node.id)),group=el('g',{'data-graph-node-id':node.id,role:'button',tabindex:0,'aria-label':`查看知识点：${node.name}`,class:'fast-graph-node'});const title=el('title');title.textContent=node.name;
    group.append(el('circle',{cx:p.x,cy:p.y,r:nodes.length>100?7:11,fill:colors[node.type]||colors.concept,stroke:'#ccefff','stroke-opacity':.45,'stroke-width':.7}),el('circle',{cx:p.x,cy:p.y,r:15,fill:'transparent'}),title);fragment.append(group);
   });nodeGroup.append(fragment);svg.append(nodeGroup,el('g',{class:'fast-graph-labels','pointer-events':'none'}),el('g',{class:'fast-graph-focus','pointer-events':'none'}));root.replaceChildren(svg);
-  observer.observe(svg,{attributes:true,attributeFilter:['viewBox']});drawLabels();
+  observer.observe(svg,{attributes:true,attributeFilter:['viewBox']});drawLabels();if(selectedId&&byId.has(selectedId))selectNode(selectedId);
   root.dataset.renderMs=(performance.now()-started).toFixed(2);root.dataset.renderer='static-svg';root.dataset.revision=revision;
  },get stats(){return {nodes:nodes.length,edges:[...adjacent.values()].reduce((a,b)=>a+b.length,0)/2,labels:svg?.querySelector('.fast-graph-labels')?.childElementCount||0,renderMs:Number(root.dataset.renderMs||0),pendingFrame:Boolean(frame)};}};
 })();

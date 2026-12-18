@@ -33,3 +33,31 @@ class TextbookImportTests(unittest.TestCase):
     def test_invalid_pdf_is_rejected(self):
         for data in (b'not pdf',b'%PDF-broken'):
             with self.assertRaises(Exception):extract_pages(data)
+
+    def test_review_summary_filter_and_batch_review_skip_empty_pages(self):
+        from app.api.textbooks import BatchChunkReview, batch_review_chunks, list_textbook_chunks, review_summary
+        from app.models.knowledge_source import KnowledgeChunk
+        engine=create_engine('sqlite:///:memory:');Base.metadata.create_all(engine);db=sessionmaker(bind=engine)()
+        doc=KnowledgeDocument(title='批量测试教材',course='数学分析',review_status='draft');db.add(doc);db.flush()
+        other=KnowledgeDocument(title='另一本',course='代数学',review_status='draft');db.add(other);db.flush()
+        c1=KnowledgeChunk(document_id=doc.id,page_start=1,page_end=1,heading='§1',content='实数完备性公理',review_status='unreviewed')
+        c2=KnowledgeChunk(document_id=doc.id,page_start=2,page_end=2,heading='§2',content='   ',review_status='unreviewed')
+        c3=KnowledgeChunk(document_id=other.id,page_start=1,page_end=1,heading='§1',content='群定义',review_status='unreviewed')
+        db.add_all([c1,c2,c3]);db.commit()
+
+        s0=review_summary(doc.id,db)
+        self.assertEqual((s0['total'],s0['approved'],s0['empty']),(2,0,1))
+        filtered=list_textbook_chunks(doc.id,status='unreviewed',q='',empty_only=True,offset=0,limit=20,db=db)
+        self.assertEqual(filtered['total'],1)
+        self.assertEqual(filtered['items'][0]['page_start'],2)
+
+        with self.assertRaises(Exception):
+            batch_review_chunks(doc.id,BatchChunkReview(chunk_ids=[c1.id,c3.id],review_status='approved'),db)
+
+        res=batch_review_chunks(doc.id,BatchChunkReview(chunk_ids=[c1.id,c2.id],review_status='approved',reason='核对完成'),db)
+        self.assertEqual(res['updated'],1)
+        self.assertEqual(res['skipped_empty_pages'],[2])
+        self.assertEqual(res['summary']['approved'],1)
+        self.assertEqual(res['summary']['progress_percent'],50.0)
+        self.assertEqual(len(chunk_revisions(c1.id,db)['items']),2)
+        db.close()

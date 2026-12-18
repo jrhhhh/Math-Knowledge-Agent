@@ -3,10 +3,13 @@ import asyncio
 from io import BytesIO
 from pathlib import Path
 import re
+from typing import Literal
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from pypdf import PdfReader
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app.api.knowledge import get_db, document_response
 from app.models.knowledge_source import KnowledgeDocument,KnowledgeChunk
@@ -108,3 +111,117 @@ def edit_chunk(chunk_id:int,payload:dict,db:Session=Depends(get_db)):
 @router.get('/chunks/{chunk_id}/revisions')
 def chunk_revisions(chunk_id:int,db:Session=Depends(get_db)):
     return {'items':[{'id':x.id,'content':x.content,'heading':x.heading,'review_status':x.review_status,'reason':x.reason,'created_at':x.created_at.isoformat()} for x in db.query(ChunkRevision).filter_by(chunk_id=chunk_id).order_by(ChunkRevision.id.desc()).all()]}
+
+
+class BatchChunkReview(BaseModel):
+    chunk_ids: list[int] = Field(min_length=1, max_length=200)
+    review_status: Literal['approved', 'unreviewed', 'rejected']
+    reason: str = Field(default='批量核对', max_length=240)
+
+
+def build_review_summary(document_id: int, db: Session) -> dict:
+    rows = db.query(KnowledgeChunk.review_status, KnowledgeChunk.content).filter_by(document_id=document_id).all()
+    total = len(rows)
+    approved = sum(1 for status, _ in rows if status == 'approved')
+    rejected = sum(1 for status, _ in rows if status == 'rejected')
+    draft = sum(1 for status, _ in rows if status == 'draft')
+    unreviewed = sum(1 for status, _ in rows if status == 'unreviewed')
+    empty = sum(1 for _, content in rows if not (content or '').strip())
+    progress_percent = round(approved / total * 100, 1) if total else 0.0
+    return {
+        'document_id': document_id,
+        'total': total,
+        'approved': approved,
+        'unreviewed': unreviewed,
+        'draft': draft,
+        'rejected': rejected,
+        'empty': empty,
+        'progress_percent': progress_percent,
+    }
+
+
+@router.get('/{document_id}/review-summary')
+def review_summary(document_id: int, db: Session = Depends(get_db)):
+    document = db.query(KnowledgeDocument).filter_by(id=document_id).first()
+    if not document:
+        raise HTTPException(404, detail='教材不存在')
+    return build_review_summary(document_id, db)
+
+
+@router.get('/{document_id}/chunks')
+def list_textbook_chunks(
+    document_id: int,
+    status: str | None = Query(default=None),
+    q: str = Query(default='', max_length=200),
+    empty_only: bool = Query(default=False),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=60, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    document = db.query(KnowledgeDocument).filter_by(id=document_id).first()
+    if not document:
+        raise HTTPException(404, detail='教材不存在')
+    query = db.query(KnowledgeChunk).filter_by(document_id=document_id)
+    if status and status in STATUSES:
+        query = query.filter(KnowledgeChunk.review_status == status)
+    if empty_only:
+        query = query.filter(func.trim(func.coalesce(KnowledgeChunk.content, '')) == '')
+    terms = [term for term in q.strip().split() if term][:6]
+    for term in terms:
+        pattern = f'%{term}%'
+        query = query.filter(or_(KnowledgeChunk.content.ilike(pattern), KnowledgeChunk.heading.ilike(pattern)))
+    total = query.count()
+    rows = query.order_by(KnowledgeChunk.page_start.asc(), KnowledgeChunk.id.asc()).offset(offset).limit(limit).all()
+    return {
+        'document_id': document_id,
+        'total': total,
+        'offset': offset,
+        'limit': limit,
+        'summary': build_review_summary(document_id, db),
+        'items': [
+            {
+                'id': x.id,
+                'page_start': x.page_start,
+                'page_end': x.page_end,
+                'heading': x.heading or '',
+                'review_status': x.review_status,
+                'is_empty': not (x.content or '').strip(),
+                'preview': ' '.join((x.content or '').split())[:120],
+            }
+            for x in rows
+        ],
+    }
+
+
+@router.post('/{document_id}/chunks/batch-review')
+def batch_review_chunks(document_id: int, payload: BatchChunkReview, db: Session = Depends(get_db)):
+    document = db.query(KnowledgeDocument).filter_by(id=document_id).first()
+    if not document:
+        raise HTTPException(404, detail='教材不存在')
+    unique_ids = list(dict.fromkeys(payload.chunk_ids))
+    chunks = db.query(KnowledgeChunk).filter(
+        KnowledgeChunk.document_id == document_id,
+        KnowledgeChunk.id.in_(unique_ids),
+    ).order_by(KnowledgeChunk.page_start.asc(), KnowledgeChunk.id.asc()).all()
+    if len(chunks) != len(unique_ids):
+        raise HTTPException(422, detail='部分片段不存在或不属于当前教材')
+    reason = (payload.reason or '批量核对').strip()[:240]
+    updated = 0
+    skipped_empty_pages = []
+    for chunk in chunks:
+        if payload.review_status == 'approved' and not (chunk.content or '').strip():
+            skipped_empty_pages.append(chunk.page_start)
+            continue
+        if chunk.review_status == payload.review_status:
+            continue
+        if not db.query(ChunkRevision).filter_by(chunk_id=chunk.id).first():
+            db.add(ChunkRevision(chunk_id=chunk.id, content=chunk.content, heading=chunk.heading, review_status=chunk.review_status, reason='编辑前原文'))
+        chunk.review_status = payload.review_status
+        db.add(ChunkRevision(chunk_id=chunk.id, content=chunk.content, heading=chunk.heading, review_status=payload.review_status, reason=reason))
+        updated += 1
+    db.commit()
+    return {
+        'updated': updated,
+        'skipped_empty_pages': skipped_empty_pages,
+        'summary': build_review_summary(document_id, db),
+    }

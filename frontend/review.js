@@ -16,8 +16,18 @@
     try {
       const response=await fetch(`${API}/learning/reviews`); const data=await response.json();
       if(!response.ok) throw new Error(data.detail || '读取失败');items=data.items;
-      $('reviewCounts').textContent=`${data.counts.due} 题待复习 · ${data.counts.stable} 题稳定掌握`;
+      $('reviewCounts').textContent=`${data.counts.due} 题待复习 · ${data.counts.stable} 题稳定掌握 · ${data.counts.pending} 待审核`;
+      const navLink = document.querySelector('nav a[href="#practice"]');
+      if (navLink) {
+        let badge = navLink.querySelector('.nav-due-badge');
+        if (data.counts.due > 0) {
+          if (!badge) { badge = document.createElement('span'); badge.className = 'nav-due-badge'; navLink.appendChild(badge); }
+          badge.textContent = String(data.counts.due);
+          badge.setAttribute('aria-label', `${data.counts.due} 题待复习`);
+        } else { badge?.remove(); }
+      }
       render();
+      typesetMath($('reviewList'));
     } catch(error) { $('reviewCounts').textContent='暂不可用';$('reviewList').textContent=error.message; }
   }
   document.querySelectorAll('[data-review-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.reviewFilter;document.querySelectorAll('[data-review-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x===button)));render();});

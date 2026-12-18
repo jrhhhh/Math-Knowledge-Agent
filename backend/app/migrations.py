@@ -1,6 +1,6 @@
 from sqlalchemy import inspect, text
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 def run_schema_migrations(connection):
     attempt_columns = {column["name"] for column in inspect(connection).get_columns("problem_attempts")}
@@ -42,4 +42,7 @@ def run_schema_migrations(connection):
     for column in ("correctness", "conclusion", "conditions", "reasoning", "citations"):
         if column not in review_columns:
             connection.execute(text(f"ALTER TABLE answer_reviews ADD COLUMN {column} VARCHAR(24) NOT NULL DEFAULT 'unverified'"))
+    conversation_columns = {column["name"] for column in inspect(connection).get_columns("conversations")}
+    if "context_json" not in conversation_columns:
+        connection.execute(text("ALTER TABLE conversations ADD COLUMN context_json TEXT"))
     connection.execute(text("INSERT OR IGNORE INTO schema_versions(version) VALUES (:version)"), {"version": SCHEMA_VERSION})

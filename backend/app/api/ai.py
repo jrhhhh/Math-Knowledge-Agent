@@ -1358,6 +1358,11 @@ class AskRequest(BaseModel):
     agent_parameters: dict = Field(default_factory=dict)
     teaching_mode: Literal["explain", "hint"] = "explain"
     deep_thinking: bool = False
+    include_unreviewed_drafts: bool = False
+    include_study_notes: bool = True
+    pinned_concept_ids: list[int] = Field(default_factory=list, max_length=20)
+    pinned_chunk_ids: list[int] = Field(default_factory=list, max_length=20)
+    pinned_note_ids: list[int] = Field(default_factory=list, max_length=20)
 
 
 def generate_hint(request, db, request_id, cancel_event=None, progress_callback=None):
@@ -3091,38 +3096,176 @@ def format_historical_problems(
     )
 
 
-def retrieve_audited_sources(db: Session, question: str, matched_concepts: list[dict], limit: int = 6) -> list[dict]:
-    """Return only approved textbook chunks, retaining citation metadata."""
+def retrieve_audited_sources(
+    db: Session,
+    question: str,
+    matched_concepts: list[dict],
+    limit: int = 8,
+    include_unreviewed: bool = False,
+    pinned_chunk_ids: list[int] | None = None,
+) -> list[dict]:
+    """Return approved textbook chunks by default; optionally include user-opted unreviewed drafts and pinned chunks."""
+    from app.models.study_note import StudyNote  # noqa: F401
+    results: list[dict] = []
+    seen_ids: set[int] = set()
+
+    def serialize_chunk(chunk, document, pinned: bool = False) -> dict:
+        return {
+            "chunk_id": chunk.id,
+            "document_id": document.id,
+            "document_title": document.title,
+            "course": document.course,
+            "chapter": document.chapter,
+            "page_start": chunk.page_start,
+            "page_end": chunk.page_end,
+            "heading": chunk.heading,
+            "chunk_type": chunk.chunk_type,
+            "review_status": chunk.review_status,
+            "document_review_status": document.review_status,
+            "pinned": pinned,
+            "content": chunk.content,
+        }
+
+    # 1. User-explicitly pinned chunks always come first
+    if pinned_chunk_ids:
+        pinned_rows = db.query(KnowledgeChunk, KnowledgeDocument).join(
+            KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunk.document_id
+        ).filter(KnowledgeChunk.id.in_(pinned_chunk_ids)).all()
+        by_id = {chunk.id: (chunk, doc) for chunk, doc in pinned_rows}
+        for cid in pinned_chunk_ids:
+            if cid in by_id and cid not in seen_ids:
+                chunk, doc = by_id[cid]
+                if (chunk.content or "").strip():
+                    results.append(serialize_chunk(chunk, doc, pinned=True))
+                    seen_ids.add(cid)
+
+    remaining = max(0, limit - len(results))
+    if remaining == 0:
+        return results
+
     concept_ids = [item["concept"].id for item in matched_concepts if item.get("concept")]
-    query = db.query(KnowledgeChunk, KnowledgeDocument).join(
-        KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunk.document_id
-    ).filter(KnowledgeChunk.review_status == "approved", KnowledgeDocument.review_status == "approved")
     terms = [item["concept"].name for item in matched_concepts if item.get("concept") and item["concept"].name]
     textbook_names = {"直接证明法": "直接法", "数学归纳法": "归纳法", "逆反命题": "对位证明法"}
     terms += [textbook_names[term] for term in list(terms) if term in textbook_names]
     if not terms:
-        terms = [term for term in re.split(r"[\s，。！？、：；]+", question.strip()) if 2 <= len(term) <= 30][:5]
+        terms = [term for term in re.split(r"[\s，。！？、：；,.;:!?]+", question.strip()) if 2 <= len(term) <= 30][:6]
     conditions = [KnowledgeChunk.concept_id.in_(concept_ids)] if concept_ids else []
     if terms:
         keyword_match = or_(*[or_(KnowledgeChunk.content.ilike(f"%{term}%"), KnowledgeChunk.heading.ilike(f"%{term}%")) for term in terms])
         conditions.append(and_(KnowledgeChunk.concept_id.is_(None), keyword_match))
     if not conditions:
-        return []
-    query = query.filter(or_(*conditions))
-    rows = query.order_by(KnowledgeChunk.page_start.asc(), KnowledgeChunk.id.asc()).limit(limit).all()
-    return [{"chunk_id": chunk.id, "document_id": document.id, "document_title": document.title,
-             "course": document.course, "chapter": document.chapter, "page_start": chunk.page_start,
-             "page_end": chunk.page_end, "heading": chunk.heading, "chunk_type": chunk.chunk_type,
-             "content": chunk.content} for chunk, document in rows]
+        return results
+
+    # 2. Strictly approved sources first
+    approved_query = db.query(KnowledgeChunk, KnowledgeDocument).join(
+        KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunk.document_id
+    ).filter(
+        KnowledgeChunk.review_status == "approved",
+        KnowledgeDocument.review_status == "approved",
+        or_(*conditions),
+    )
+    if seen_ids:
+        approved_query = approved_query.filter(~KnowledgeChunk.id.in_(seen_ids))
+    for chunk, doc in approved_query.order_by(KnowledgeChunk.page_start.asc(), KnowledgeChunk.id.asc()).limit(remaining).all():
+        results.append(serialize_chunk(chunk, doc, pinned=False))
+        seen_ids.add(chunk.id)
+
+    # 3. Optional unreviewed draft chunks (only when user explicitly opts in)
+    remaining = max(0, limit - len(results))
+    if include_unreviewed and remaining > 0 and terms:
+        kw_match = or_(*[or_(KnowledgeChunk.content.ilike(f"%{term}%"), KnowledgeChunk.heading.ilike(f"%{term}%")) for term in terms])
+        draft_query = db.query(KnowledgeChunk, KnowledgeDocument).join(
+            KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunk.document_id
+        ).filter(
+            KnowledgeChunk.review_status != "rejected",
+            kw_match,
+        )
+        if seen_ids:
+            draft_query = draft_query.filter(~KnowledgeChunk.id.in_(seen_ids))
+        candidates = draft_query.limit(40).all()
+        lower_terms = [t.casefold() for t in terms]
+        scored = []
+        for chunk, doc in candidates:
+            body = (chunk.content or "").strip()
+            if not body:
+                continue
+            hay = f"{chunk.heading or ''} {body}".casefold()
+            score = sum(hay.count(t) for t in lower_terms)
+            if chunk.review_status == "approved":
+                score += 100
+            scored.append((score, chunk.page_start or 0, chunk.id, chunk, doc))
+        scored.sort(key=lambda x: (-x[0], x[1], x[2]))
+        for _, _, _, chunk, doc in scored[:remaining]:
+            results.append(serialize_chunk(chunk, doc, pinned=False))
+            seen_ids.add(chunk.id)
+
+    return results
+
+
+def retrieve_study_notes(
+    db: Session,
+    question: str,
+    matched_concepts: list[dict],
+    pinned_note_ids: list[int] | None = None,
+    limit: int = 4,
+) -> list[dict]:
+    """Retrieve pinned or keyword-matched non-archived study notes as optional personal context."""
+    from app.models.study_note import StudyNote
+    results: list[dict] = []
+    seen: set[int] = set()
+    if pinned_note_ids:
+        notes = db.query(StudyNote).filter(StudyNote.id.in_(pinned_note_ids)).all()
+        by_id = {n.id: n for n in notes}
+        for nid in pinned_note_ids:
+            note = by_id.get(nid)
+            if note and nid not in seen:
+                results.append({"id": note.id, "title": note.title, "course": note.course, "content": note.content[:1200], "pinned": True})
+                seen.add(nid)
+    remaining = max(0, limit - len(results))
+    if remaining <= 0:
+        return results
+    terms = [item["concept"].name for item in matched_concepts if item.get("concept") and item["concept"].name]
+    if not terms:
+        terms = [term for term in re.split(r"[\s，。！？、：；,.;:!?]+", question.strip()) if 2 <= len(term) <= 24][:5]
+    if not terms:
+        return results
+    query = db.query(StudyNote).filter(
+        StudyNote.archived.is_(False),
+        or_(*[or_(StudyNote.title.ilike(f"%{t}%"), StudyNote.content.ilike(f"%{t}%")) for t in terms]),
+    )
+    if seen:
+        query = query.filter(~StudyNote.id.in_(seen))
+    lower_terms = [t.casefold() for t in terms]
+    scored = []
+    for note in query.limit(20).all():
+        hay = f"{note.title} {note.content}".casefold()
+        score = sum(hay.count(t) for t in lower_terms) + (2 if note.favorite else 0)
+        scored.append((score, note.id, note))
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    for _, _, note in scored[:remaining]:
+        results.append({"id": note.id, "title": note.title, "course": note.course, "content": note.content[:900], "pinned": False})
+    return results
+
+
+def format_study_notes(notes: list[dict]) -> str:
+    if not notes:
+        return ""
+    return "\n".join(
+        f"[N{item['id']}] {item['title']}（{item['course']}{' · 已钉选' if item.get('pinned') else ''}）\n{item['content']}"
+        for item in notes
+    )
 
 
 def format_audited_sources(sources: list[dict]) -> str:
     if not sources:
         return "暂无经过审核的教材片段；不要声称已有教材出处。"
-    return "\n".join(
-        f"[S{item['chunk_id']}] {item['document_title']} · {item.get('chapter') or '未分章'} · 第 {item.get('page_start') or '?'} 页\n{item['content']}"
-        for item in sources
-    )
+    parts = []
+    for item in sources:
+        is_approved = item.get("review_status", "approved") == "approved" and item.get("document_review_status", "approved") == "approved"
+        tag = "已审核" if is_approved else "未校对草稿，注意核对 OCR/原页"
+        pin = " · 已钉选" if item.get("pinned") else ""
+        parts.append(f"[S{item['chunk_id']}] {item['document_title']} · {item.get('chapter') or '未分章'} · 第 {item.get('page_start') or '?'} 页（{tag}{pin}）\n{item['content'][:1600]}")
+    return "\n".join(parts)
 
 
 # ============================================================
@@ -3303,8 +3446,14 @@ def _ask_impl(
     db.add(QuestionSample(question_hash=hashlib.sha256(user_question.encode("utf-8")).hexdigest(), question_length=len(user_question), source="ask"))
     db.commit()
 
+    has_custom_context = bool(
+        request.include_unreviewed_drafts
+        or request.pinned_concept_ids
+        or request.pinned_chunk_ids
+        or request.pinned_note_ids
+    )
     cache_key = question if not request.deep_thinking else f"think::{question}"
-    cached = None if request.agent_mode else cached_answer(cache_key)
+    cached = None if (request.agent_mode or has_custom_context) else cached_answer(cache_key)
     if cached is not None:
         cached = dict(cached)
         cached["request_id"] = request_id
@@ -3326,7 +3475,35 @@ def _ask_impl(
             **({"local_only": True} if local_retrieval_only else {}),
         )
     )
-    audited_sources = retrieve_audited_sources(db, user_question, matched_concepts)
+    if request.pinned_concept_ids:
+        existing_cids = {item["concept"].id for item in matched_concepts if item.get("concept")}
+        pinned_rows = db.query(Concept).filter(Concept.id.in_(request.pinned_concept_ids)).all()
+        by_cid = {c.id: c for c in pinned_rows}
+        pinned_items = [
+            {"concept": by_cid[cid], "similarity": 1.0, "reason": "已钉选至本轮上下文"}
+            for cid in request.pinned_concept_ids
+            if cid in by_cid and cid not in existing_cids
+        ]
+        matched_concepts = pinned_items + matched_concepts
+    audited_sources = retrieve_audited_sources(
+        db,
+        user_question,
+        matched_concepts,
+        limit=8,
+        include_unreviewed=bool(request.include_unreviewed_drafts),
+        pinned_chunk_ids=request.pinned_chunk_ids or None,
+    )
+    study_notes_context = (
+        retrieve_study_notes(
+            db,
+            user_question,
+            matched_concepts,
+            pinned_note_ids=request.pinned_note_ids or None,
+            limit=4,
+        )
+        if request.include_study_notes or request.pinned_note_ids
+        else []
+    )
     set_task_status(request_id, "retrieving", "检索知识点", db=db, question=user_question)
     check_request_cancelled(cancel_event)
     print("[Timing] concept retrieval: %.2fs" % (time.perf_counter() - started_at))
@@ -3572,22 +3749,25 @@ def _ask_impl(
 请直接用中文回答。
 """
 
-    # 最终回答只带入高价值上下文，避免大 Prompt 导致生成超时。
+    # 最终回答按动态预算带入高价值上下文，兼顾充分推理与延迟控制。
+    notes_block = format_study_notes(study_notes_context)
+    notes_section = f"\n\n个人学习笔记参考（仅供参考）：\n{notes_block}" if notes_block else ""
+    source_section_title = "参考教材片段（标注‘未校对草稿’的片段可能有 OCR 错字；没有片段时不要虚构出处）：" if request.include_unreviewed_drafts or any(s.get("pinned") for s in audited_sources) else "经过审核的教材片段（只能引用这些片段；没有片段时不要虚构出处）："
     compact_prompt = f"""请用中文回答这个数学问题：
 
 {user_question}
 
 相关知识点：
-{format_graph_nodes(graph_nodes[:6])}
+{format_graph_nodes(graph_nodes[:12])}
 
-经过审核的教材片段（只能引用这些片段；没有片段时不要虚构出处）：
+{source_section_title}
 {format_audited_sources(audited_sources)}
 
 关键关系：
-{format_graph_relations(graph_relations[:10])}
+{format_graph_relations(graph_relations[:20])}
 
 可参考历史题：
-{format_historical_problems(historical_problems, max_items=2, max_content_length=400, max_solution_length=600)}
+{format_historical_problems(historical_problems, max_items=4, max_content_length=550, max_solution_length=800)}{notes_section}
 
 要求：先给结论；证明题按“定义—关键依据—推导—结论”写出清晰严谨的证明；公式请用 \\( ... \\) 与 \\[ ... \\]。"""
 
@@ -3604,19 +3784,21 @@ def _ask_impl(
     if is_conversation:
         context_sections = []
         if graph_nodes:
-            context_sections.append(f"相关知识点：\n{format_graph_nodes(graph_nodes[:6])}")
+            context_sections.append(f"相关知识点：\n{format_graph_nodes(graph_nodes[:12])}")
         if audited_sources:
-            context_sections.append(f"经过审核的教材片段（只能引用这些片段；没有片段时不要虚构出处）：\n{format_audited_sources(audited_sources)}")
+            context_sections.append(f"{source_section_title}\n{format_audited_sources(audited_sources)}")
         if graph_relations:
-            context_sections.append(f"关键关系：\n{format_graph_relations(graph_relations[:10])}")
+            context_sections.append(f"关键关系：\n{format_graph_relations(graph_relations[:20])}")
         if historical_problems:
-            context_sections.append(f"可参考历史题：\n{format_historical_problems(historical_problems, max_items=2, max_content_length=400, max_solution_length=600)}")
+            context_sections.append(f"可参考历史题：\n{format_historical_problems(historical_problems, max_items=4, max_content_length=550, max_solution_length=800)}")
+        if notes_block:
+            context_sections.append(f"个人学习笔记参考（仅供参考，不视作已验证定理）：\n{notes_block}")
         kb_block = ("\n\n【本地参考资料（仅在相关时使用，不得编造）】\n" + "\n\n".join(context_sections)) if context_sections else ""
         primary_prompt = f"{question}{kb_block}\n\n格式要求：行内公式用 \\( ... \\)，独立公式用 \\[ ... \\]。"
     else:
-        primary_prompt = compact_prompt if matched_concepts else direct_math_prompt
-        if not matched_concepts and audited_sources:
-            primary_prompt += "\n可引用的已审核教材片段：\n" + format_audited_sources(audited_sources)
+        primary_prompt = compact_prompt if (matched_concepts or notes_block) else direct_math_prompt
+        if not matched_concepts and not notes_block and audited_sources:
+            primary_prompt += f"\n{source_section_title}\n" + format_audited_sources(audited_sources)
     primary_prompt += ("\n\n教材引用规则：只有确实使用提供的片段时，才在对应推理段落末尾写 [S片段编号]，例如 [S12]。"
                        "不得引用未提供的编号；引用只说明资料来源，不等于该推理已被验证。")
     primary_timeout = 45.0 if request.deep_thinking else (30.0 if matched_concepts else 60.0)
@@ -3820,6 +4002,20 @@ def _ask_impl(
         "generation_elapsed_seconds": round(time.perf_counter() - started_at, 3),
         "degradation": degradation,
         "knowledge_sources": audited_sources,
+        "study_notes_used": study_notes_context,
+        "context_used": {
+            "concept_count": len(matched_concepts),
+            "source_count": len(audited_sources),
+            "note_count": len(study_notes_context),
+            "unreviewed_included": any(
+                s.get("review_status") != "approved" or s.get("document_review_status") != "approved"
+                for s in audited_sources
+            ),
+            "prompt_chars": len(primary_prompt),
+            "pinned_concept_ids": list(request.pinned_concept_ids),
+            "pinned_chunk_ids": list(request.pinned_chunk_ids),
+            "pinned_note_ids": list(request.pinned_note_ids),
+        },
         "agent_tool_evidence": agent_tool_evidence,
 
         "concepts": [

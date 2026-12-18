@@ -20,6 +20,25 @@ class AliasRequest(BaseModel):
     alias: str
 
 
+class RelationUpdateRequest(BaseModel):
+    relation: str | None = Field(default=None, min_length=1, max_length=40)
+    weight: float | None = Field(default=None, ge=0.0, le=1.0)
+    reverse: bool = False
+
+
+ALLOWED_RELATION_TYPES = {
+    "prerequisite",
+    "supports",
+    "defines",
+    "property_of",
+    "uses",
+    "equivalent_to",
+    "generalizes",
+    "specializes",
+    "related",
+}
+
+
 class LearningProgressRequest(BaseModel):
     status: str = Field(pattern="^(learning|completed)$")
     profile_id: str = Field(default="local", min_length=1, max_length=80)
@@ -344,6 +363,8 @@ def get_concept_relations(
 
             item = {
                 "id": target.id,
+                "relation_id": relation.id,
+                "direction": "out",
                 "name": target.name,
                 "type": target.type,
                 "relation": relation.relation,
@@ -367,6 +388,8 @@ def get_concept_relations(
 
             item = {
                 "id": source.id,
+                "relation_id": relation.id,
+                "direction": "in",
                 "name": source.name,
                 "type": source.type,
                 "relation": relation.relation,
@@ -389,6 +412,41 @@ def get_concept_relations(
         "next_concepts": next_concepts,
         "related": related
     }
+
+
+@router.patch("/relations/{relation_id}")
+def update_concept_relation(relation_id: int, request: RelationUpdateRequest, db: Session = Depends(get_db)):
+    rel = db.query(ConceptRelation).filter(ConceptRelation.id == relation_id).first()
+    if rel is None:
+        raise HTTPException(status_code=404, detail="关系记录不存在")
+    if request.relation is not None:
+        rel_type = request.relation.strip()
+        if rel_type not in ALLOWED_RELATION_TYPES:
+            raise HTTPException(status_code=422, detail=f"不支持的关系类型：{rel_type}")
+        rel.relation = rel_type
+    if request.weight is not None:
+        rel.weight = float(request.weight)
+    if request.reverse:
+        rel.source_concept_id, rel.target_concept_id = rel.target_concept_id, rel.source_concept_id
+    db.commit()
+    db.refresh(rel)
+    return {
+        "id": rel.id,
+        "source_concept_id": rel.source_concept_id,
+        "target_concept_id": rel.target_concept_id,
+        "relation": rel.relation,
+        "weight": rel.weight,
+    }
+
+
+@router.delete("/relations/{relation_id}")
+def delete_concept_relation(relation_id: int, db: Session = Depends(get_db)):
+    rel = db.query(ConceptRelation).filter(ConceptRelation.id == relation_id).first()
+    if rel is None:
+        raise HTTPException(status_code=404, detail="关系记录不存在")
+    db.delete(rel)
+    db.commit()
+    return {"deleted": relation_id}
 
 @router.get("/{concept_id}/prerequisites")
 def get_prerequisites(

@@ -16,6 +16,7 @@ class Conversation(Base):
     title = Column(String(160), nullable=False, default="新的数学对话")
     topic = Column(String(160), nullable=True)
     summary = Column(Text, nullable=True)
+    context_json = Column(Text, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 

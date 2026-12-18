@@ -54,7 +54,22 @@ def list_documents(course: str | None = None, db: Session = Depends(get_db)):
     if course:
         query = query.filter(KnowledgeDocument.course == course)
     documents = query.order_by(KnowledgeDocument.id.desc()).all()
-    return {"items": [document_response(item, db.query(KnowledgeChunk).filter(KnowledgeChunk.document_id == item.id).count()) for item in documents]}
+    items = []
+    for item in documents:
+        chunks = db.query(KnowledgeChunk.review_status, KnowledgeChunk.content).filter(KnowledgeChunk.document_id == item.id).all()
+        total = len(chunks)
+        approved = sum(1 for status, _ in chunks if status == "approved")
+        rejected = sum(1 for status, _ in chunks if status == "rejected")
+        empty = sum(1 for _, content in chunks if not (content or "").strip())
+        unreviewed = total - approved - rejected
+        items.append({
+            **document_response(item, total),
+            "approved_count": approved,
+            "unreviewed_count": unreviewed,
+            "rejected_count": rejected,
+            "empty_count": empty,
+        })
+    return {"items": items}
 
 
 @router.get("/chunks/search")

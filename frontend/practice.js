@@ -46,6 +46,7 @@
         try {
           const data=await request(`/problems/attempts/${item.id}/review`,'PUT',{correctness:card.querySelector('[data-review-correctness]').value,first_error_step:step?Number(step):null,error_type:card.querySelector('[data-review-error]').value || null,feedback:card.querySelector('[data-review-feedback]').value.trim() || null,independent:card.querySelector('[data-review-independent]').checked && !item.hint_level});
           await loadPracticeProblem();
+          window.MathReview?.load();
           const remediation=data.learning_update?.remediation || [];
           $('practiceStatus').textContent=`人工审核已保存。${remediation.length?`建议补学：${remediation.map(x=>x.name).join('、')}`:data.correctness==='correct'?'可继续练习，并安排延迟重测。':'请根据反馈修订重交。'}`;
         } catch(error) { $('practiceStatus').textContent=error.message; event.target.disabled=false; }
