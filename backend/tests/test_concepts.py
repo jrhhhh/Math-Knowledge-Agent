@@ -55,6 +55,26 @@ class ConceptCreationTests(unittest.TestCase):
         self.assertEqual(delete_concept_relation(rel.id, self.db)["deleted"], rel.id)
         self.assertIsNone(self.db.get(ConceptRelation, rel.id))
 
+    def test_fast_local_concept_ranking_and_short_circuit(self):
+        from unittest.mock import patch
+        from app.ai.concept_matcher import rank_local_concepts
+        from app.api.ai import safe_semantic_retrieve_concepts
+        from app.models.concept_alias import ConceptAlias
+
+        c1 = create_concept("一致收敛", "函数列在区间上满足统一 epsilon-N 收敛条件", "数学分析", self.db)
+        c2 = create_concept("拓扑同伦", "两个连续映射之间存在连续形变", "拓扑学", self.db)
+        self.db.add(ConceptAlias(concept_id=c1.id, alias="uniform convergence"))
+        self.db.commit()
+
+        ranked = rank_local_concepts([c1, c2], self.db.query(ConceptAlias).all(), "为什么 uniform convergence 保持连续？")
+        self.assertEqual(ranked[0]["concept"].id, c1.id)
+        self.assertEqual(ranked[0]["similarity"], 0.98)
+
+        with patch("app.api.ai.semantic_retrieve_concepts") as remote:
+            hits = safe_semantic_retrieve_concepts(self.db, "请详细解释一致收敛为什么能保证极限函数的连续性？")
+        remote.assert_not_called()
+        self.assertEqual(hits[0]["concept"].id, c1.id)
+
 
 if __name__ == "__main__":
     unittest.main()

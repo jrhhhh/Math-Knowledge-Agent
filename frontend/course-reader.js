@@ -211,66 +211,10 @@ function captureSelection() {
   }
 }
 
-/* Safe Markdown + LaTeX + Table renderer */
+/* Safe Markdown + LaTeX + Table renderer (shared with main studio) */
 function renderReaderMarkdown(text) {
-  const protectedParts = [];
-  const protect = html => {
-    const marker = `\uE000${protectedParts.length}\uE001`;
-    protectedParts.push(html);
-    return marker;
-  };
-  let source = String(text || '').replace(/```(?:latex|tex|math)\s*\n?([\s\S]*?)```/gi, (_, formula) => `\\[${formula.trim()}\\]`);
-  source = source.replace(/```([^\n`]*)\n?([\s\S]*?)```/g, (_, _lang, code) => protect(`<pre><code>${escape(code.replace(/\n$/, ''))}</code></pre>`));
-  source = source.replace(/(\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\\\([\s\S]*?\\\)|\$(?!\$)[^\n$]+\$)/g, math => protect(escape(math)));
-  source = source.replace(/`([^`\n]+)`/g, (_, code) => {
-    const value = code.trim();
-    const isMath = /[\\_^{}=<>≤≥∈∉∪∩±≈≠×÷√∞∑∫∂]/.test(value) || /^[A-Za-z]$/.test(value);
-    return protect(isMath ? `\\(${escape(value)}\\)` : `<code>${escape(code)}</code>`);
-  });
-
-  const inline = s => s
-    .replace(/\*\*([^\n*][\s\S]*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/(?<!\*)\*([^\n*]+)\*(?!\*)/g, '<em>$1</em>');
-  const cells = s => s.trim().replace(/^\||\|$/g, '').split('|').map(x => x.trim());
-  const tableRule = s => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(s);
-
-  const lines = escape(source).split('\n');
-  const blocks = [];
-  let paragraph = [];
-  let listType = '';
-  const flushPara = () => { if (paragraph.length) { blocks.push(`<p>${paragraph.map(inline).join('<br>')}</p>`); paragraph = []; } };
-  const closeList = () => { if (listType) { blocks.push(`</${listType}>`); listType = ''; } };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.includes('|') && tableRule(lines[i + 1] || '')) {
-      flushPara(); closeList();
-      const headers = cells(line);
-      const rows = [];
-      i++;
-      while (i + 1 < lines.length && lines[i + 1].includes('|') && cells(lines[i + 1]).length === headers.length) {
-        rows.push(cells(lines[++i]));
-      }
-      blocks.push(`<div class="cr-table"><table><thead><tr>${headers.map(x => `<th>${inline(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(x => `<td>${inline(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
-      continue;
-    }
-    const heading = line.match(/^\s{0,3}#{1,6}\s+(.+)$/);
-    const listItem = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.+)$/);
-    if (!line.trim()) { flushPara(); closeList(); continue; }
-    if (heading) { flushPara(); closeList(); blocks.push(`<h4>${inline(heading[1])}</h4>`); continue; }
-    if (listItem) {
-      flushPara();
-      const nextType = /^\s*\d+[.)]/.test(line) ? 'ol' : 'ul';
-      if (listType !== nextType) { closeList(); blocks.push(`<${nextType}>`); listType = nextType; }
-      blocks.push(`<li>${inline(listItem[1])}</li>`);
-      continue;
-    }
-    closeList();
-    paragraph.push(line);
-  }
-  flushPara();
-  closeList();
-  return blocks.join('').replace(/\uE000(\d+)\uE001/g, (_, idx) => protectedParts[Number(idx)] || '');
+  if (window.MathMarkdown) return window.MathMarkdown.render(text);
+  return `<p>${escape(text || '')}</p>`;
 }
 
 function math(element) {

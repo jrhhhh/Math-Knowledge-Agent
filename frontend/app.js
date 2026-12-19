@@ -59,46 +59,10 @@ function escapeHtml(s = '') { return String(s).replace(/[&<>"']/g, c => ({ '&': 
 function formatAgentPolynomial(expression = '') { return String(expression).replace(/\*\*(\d+)/g, (_, power) => [...power].map(digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(digit)]).join('')).replace(/\*/g, '·'); }
 function formatMissingAgentParameters(parameters = []) { const labels = { expression: '计算表达式', lower: '积分下限', upper: '积分上限', variable: '变量', left: '等式左侧', right: '等式右侧', theorem: '登记的定理模板', proof: '证明草稿' }; return parameters.map(name => labels[name] || name).join('、'); }
 function renderConcepts(items = []) { $('conceptCount').textContent = items.length; $('concepts').innerHTML = items.length ? items.map(x => `<div class="concept" role="button" tabindex="0" data-concept-name="${escapeHtml(x.name)}"><div><div class="concept-name">${escapeHtml(x.name)}</div><div class="concept-type">${escapeHtml(x.type || 'concept')}</div></div><span class="similarity">${Math.round((x.similarity || 0) * 100)}%</span></div>`).join('') : '<div class="empty-state">未检索到相关知识点</div>'; }
-function normalizeMathText(text) { return String(text || '').replace(/```(?:latex|tex|math)\s*\n?([\s\S]*?)```/gi, (_, formula) => `\\[${formula.trim()}\\]`); }
+function normalizeMathText(text) { return window.MathMarkdown ? window.MathMarkdown.normalizeMathText(text) : String(text || ''); }
 function renderChatMarkdown(text) {
-  const protectedParts = [];
-  const protect = (html) => { const marker = `\uE000${protectedParts.length}\uE001`; protectedParts.push(html); return marker; };
-  let source = normalizeMathText(text || '');
-  source = source.replace(/```([^\n`]*)\n?([\s\S]*?)```/g, (_, _language, code) => protect(`<pre><code>${escapeHtml(code.replace(/\n$/, ''))}</code></pre>`));
-  source = source.replace(/(\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\\\([\s\S]*?\\\)|\$(?!\$)[^\n$]+\$)/g, (math) => protect(escapeHtml(math)));
-  source = source.replace(/`([^`\n]+)`/g, (_, code) => {
-    const value = code.trim();
-    const looksMathematical = /[\\_^{}=<>≤≥∈∉∪∩±≈≠×÷√∞∑∫∂]/.test(value) || /^[A-Za-z]$/.test(value) || /^[0-9]+(?:\s*[-+*/=<>≤≥]\s*[A-Za-z0-9(){}_^.]+)+$/.test(value);
-    return protect(looksMathematical ? `\\(${escapeHtml(value)}\\)` : `<code>${escapeHtml(code)}</code>`);
-  });
-
-  const escaped = escapeHtml(source)
-    .replace(/\*\*([^\n*][\s\S]*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/(?<!\*)\*([^\n*]+)\*(?!\*)/g, '<em>$1</em>');
-  const output = [];
-  const lines = escaped.split('\n');
-  let paragraph = [];
-  let listType = '';
-  const closeList = () => { if (listType) { output.push(`</${listType}>`); listType = ''; } };
-  const flushParagraph = () => { if (paragraph.length) { output.push(`<p>${paragraph.join('<br>')}</p>`); paragraph = []; } };
-  for (const line of lines) {
-    const heading = line.match(/^\s{0,3}#{1,6}\s+(.+)$/);
-    const listItem = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.+)$/);
-    if (!line.trim()) { flushParagraph(); closeList(); continue; }
-    if (heading) { flushParagraph(); closeList(); output.push(`<h4>${heading[1]}</h4>`); continue; }
-    if (listItem) {
-      flushParagraph();
-      const nextListType = /^\s*\d+[.)]/.test(line) ? 'ol' : 'ul';
-      if (listType !== nextListType) { closeList(); output.push(`<${nextListType}>`); listType = nextListType; }
-      output.push(`<li>${listItem[1]}</li>`);
-      continue;
-    }
-    closeList();
-    paragraph.push(line);
-  }
-  flushParagraph();
-  closeList();
-  return output.join('').replace(/\uE000(\d+)\uE001/g, (_, index) => protectedParts[Number(index)] || '');
+  if (window.MathMarkdown) return window.MathMarkdown.render(text);
+  return `<p>${escapeHtml(text || '')}</p>`;
 }
 function renderAnswer(text) { $('answer').classList.remove('empty-state'); $('answer').innerHTML = renderChatMarkdown(text || '暂无回答'); typesetMath($('answer')); syncAnswerFeedback(); window.MathEvidence?.render(lastAskResult?.answer === text ? lastAskResult : { answer: text }); window.MathNotes?.sync(); }
 function renderKnowledgeSources(sources = []) { let panel = $('answerSources'); if (!panel) { panel = document.createElement('details'); panel.id = 'answerSources'; panel.className = 'answer-sources'; $('answer').parentElement?.appendChild(panel); } panel.innerHTML = `<summary>教材出处 ${sources.length ? `· ${sources.length} 条` : '· 暂无已审核片段'}</summary>${sources.length ? sources.map(item => `<article><b>${escapeHtml(item.document_title || '课程文档')}</b><small>${escapeHtml(item.chapter || '未分章')} · 第 ${escapeHtml(String(item.page_start || '?'))} 页 · ${escapeHtml(item.chunk_type || '片段')}</small><p>${escapeHtml(item.content || '')}</p></article>`).join('') : '<span class="muted">本次回答没有使用已审核教材片段，不能据此声称有教材出处。</span>'}`; }
@@ -778,6 +742,7 @@ async function openGraphConceptCard(concept, options = {}) {
           const res = await fetch(`${API}/concepts/relations/${rid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ relation: relType }) });
           if (!res.ok) throw new Error((await res.json()).detail || '保存失败');
           showMessage('关系类型已更新。');
+          loadGraph().catch(() => {});
           await openGraphConceptCard(concept, { fromHistory: true, tab: 'edit' });
         } catch (err) { showMessage(err.message); btn.disabled = false; }
       });
@@ -788,6 +753,7 @@ async function openGraphConceptCard(concept, options = {}) {
           const res = await fetch(`${API}/concepts/relations/${rid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reverse: true }) });
           if (!res.ok) throw new Error((await res.json()).detail || '反转失败');
           showMessage('已反转关系方向。');
+          loadGraph().catch(() => {});
           await openGraphConceptCard(concept, { fromHistory: true, tab: 'edit' });
         } catch (err) { showMessage(err.message); btn.disabled = false; }
       });
@@ -799,6 +765,7 @@ async function openGraphConceptCard(concept, options = {}) {
           const res = await fetch(`${API}/concepts/relations/${rid}`, { method: 'DELETE' });
           if (!res.ok) throw new Error((await res.json()).detail || '删除失败');
           showMessage('已删除该关系。');
+          loadGraph().catch(() => {});
           await openGraphConceptCard(concept, { fromHistory: true, tab: 'edit' });
         } catch (err) { showMessage(err.message); btn.disabled = false; }
       });
@@ -878,58 +845,110 @@ ensureBatchAuditButton();
 loadGraph();
 loadCandidateStats();
 loadCandidateHistory();
-const loadRetryAlertsBase = loadRetryAlerts;
+// Consolidated single-fetch ops & retry-alert loaders (no duplicate double-fetches).
+let operationsWindowMinutes = 60;
 loadRetryAlerts = async function () {
-  await loadRetryAlertsBase();
+  let panel = $('retryAlerts');
+  if (!panel) {
+    panel = document.createElement('details');
+    panel.id = 'retryAlerts';
+    panel.className = 'retry-jobs';
+    panel.innerHTML = '<summary>重试失败告警</summary><div class="retry-alert-info"></div>';
+    ($('utilityDrawer')?.querySelector('.utility-grid') || $('graph')).appendChild(panel);
+  }
   try {
-    const data = await (await fetch(`${API}/ai/retry-alerts?window_minutes=60`)).json();
-    const panel = $('retryAlerts');
+    const response = await fetch(`${API}/ai/retry-alerts?window_minutes=60`);
+    const data = await response.json();
+    if (!response.ok) throw new Error();
+    const baseHtml = data.alert
+      ? `<b class="health-warning">⚠ 最近 1 小时有 ${data.failed_count} 个任务最终失败</b>${(data.items || []).slice(0, 3).map(item => `<div class="retry-alert-item"><span>${escapeHtml(item.question)}</span><small>${escapeHtml(item.error || '未知错误')}</small></div>`).join('')}`
+      : '<span class="muted">最近 1 小时没有最终失败任务</span>';
     const rates = Object.entries(data.provider_failure_rates || {}).map(([name, value]) => `${name} 失败率 ${value.failure_rate == null ? '—' : `${Math.round(value.failure_rate * 100)}%`}`).join(' · ');
     const trend = (data.trend_by_hour || []).slice(-4).map(item => `${escapeHtml(item.hour.slice(11, 16))} ${item.failed_count}`).join(' · ');
-    if (panel && (rates || trend)) panel.querySelector('.retry-alert-info').insertAdjacentHTML('beforeend', `<small class="retry-analytics">供应商：${escapeHtml(rates || '暂无调用')} ${trend ? ` · 每小时失败：${trend}` : ''}</small>`);
-  } catch (error) { /* 基础告警已渲染 */ }
+    const analyticsHtml = (rates || trend) ? `<small class="retry-analytics">供应商：${escapeHtml(rates || '暂无调用')}${trend ? ` · 每小时失败：${trend}` : ''}</small>` : '';
+    panel.querySelector('.retry-alert-info').innerHTML = baseHtml + analyticsHtml;
+  } catch (error) {
+    panel.querySelector('.retry-alert-info').textContent = '重试告警暂不可用';
+  }
 };
-let operationsWindowMinutes = 60;
-const loadOperationsDashboardBase = loadOperationsDashboard;
 loadOperationsDashboard = async function () {
-  await loadOperationsDashboardBase();
-  const panel = $('operationsDashboard');
-  if (!panel) return;
+  let panel = $('operationsDashboard');
+  if (!panel) {
+    panel = document.createElement('details');
+    panel.id = 'operationsDashboard';
+    panel.className = 'retry-jobs';
+    panel.innerHTML = '<summary>运营健康总览</summary><div class="ops-dashboard-info"></div>';
+    ($('utilityDrawer')?.querySelector('.utility-grid') || $('graph')).appendChild(panel);
+  }
   let controls = panel.querySelector('.ops-controls');
-  if (!controls) { controls = document.createElement('div'); controls.className = 'ops-controls'; controls.innerHTML = '<label>时间范围 <select><option value="60">1 小时</option><option value="360">6 小时</option><option value="1440">24 小时</option><option value="10080">7 天</option></select></label><a target="_blank">导出 CSV</a>'; panel.querySelector('summary').after(controls); controls.querySelector('select').value = String(operationsWindowMinutes); controls.querySelector('select').onchange = () => { operationsWindowMinutes = Number(controls.querySelector('select').value); loadOperationsDashboard(); }; }
+  if (!controls) {
+    controls = document.createElement('div');
+    controls.className = 'ops-controls';
+    controls.innerHTML = '<label>时间范围 <select><option value="60">1 小时</option><option value="360">6 小时</option><option value="1440">24 小时</option><option value="10080">7 天</option></select></label><a target="_blank">导出 CSV</a>';
+    panel.querySelector('summary').after(controls);
+    controls.querySelector('select').value = String(operationsWindowMinutes);
+    controls.querySelector('select').onchange = () => { operationsWindowMinutes = Number(controls.querySelector('select').value); loadOperationsDashboard(); };
+  }
   controls.querySelector('a').href = `${API}/ai/ops-dashboard/export?window_minutes=${operationsWindowMinutes}`;
-  try { const response = await fetch(`${API}/ai/ops-dashboard?window_minutes=${operationsWindowMinutes}`); const data = await response.json(); if (!response.ok) throw new Error(); const sources = Object.entries(data.by_source || {}).map(([name, value]) => `${escapeHtml(name)} ${Math.round((value.average_quality || 0) * 100)}%/${value.count}次`).join(' · ') || '暂无回答'; const providers = Object.entries(data.provider_failure_rates || {}).map(([name, value]) => `${escapeHtml(name)} ${value.failure_rate == null ? '—' : `${Math.round(value.failure_rate * 100)}%`}`).join(' · '); panel.querySelector('.ops-dashboard-info').innerHTML = `<b class="ops-${escapeHtml(data.health || 'healthy')}">${data.health === 'degraded' ? '需要关注' : '运行正常'}</b><div>回答 ${data.answer_count || 0} · 平均质量 ${data.average_quality == null ? '—' : `${Math.round(data.average_quality * 100)}%`} · 平均耗时 ${data.average_duration_seconds == null ? '—' : `${data.average_duration_seconds}s`} · 失败重试 ${data.failed_retry_jobs || 0}</div><div>来源：${sources}</div><div>供应商失败率：${providers || '暂无调用'}</div>`; } catch (error) { /* 基础面板已处理错误 */ }
+  try {
+    const response = await fetch(`${API}/ai/ops-dashboard?window_minutes=${operationsWindowMinutes}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error();
+    const sources = Object.entries(data.by_source || {}).map(([name, value]) => `${escapeHtml(name)} ${Math.round((value.average_quality || 0) * 100)}%/${value.count}次`).join(' · ') || '暂无回答';
+    const providers = Object.entries(data.provider_failure_rates || {}).map(([name, value]) => `${escapeHtml(name)} ${value.failure_rate == null ? '—' : `${Math.round(value.failure_rate * 100)}%`}`).join(' · ');
+    panel.querySelector('.ops-dashboard-info').innerHTML = `<b class="ops-${escapeHtml(data.health || 'healthy')}">${data.health === 'degraded' ? '需要关注' : '运行正常'}</b><div>回答 ${data.answer_count || 0} · 平均质量 ${data.average_quality == null ? '—' : `${Math.round(data.average_quality * 100)}%`} · 平均耗时 ${data.average_duration_seconds == null ? '—' : `${data.average_duration_seconds}s`} · 失败重试 ${data.failed_retry_jobs || 0}</div><div>来源：${sources}</div><div>供应商失败率：${providers || '暂无调用'}</div>`;
+  } catch (error) {
+    panel.querySelector('.ops-dashboard-info').textContent = '运营统计暂不可用';
+  }
 };
-loadRetryJobs();
-loadRetryAlerts();
-loadOperationsDashboard();
-loadCacheStatus();
-loadHealthMetrics();
-loadTaskHistory();
-loadAnswerStats();
-loadAnswerHistory();
-loadAnswerReviews();
-loadSecurityEvents();
-loadMaintenanceConsole();
-ensureTracePanel();
-loadRequestLogs();
-loadLocalTemplates();
-ensureTemplatePreview();
-ensureTemplateHistory();
-ensureTemplateBackup();
-loadTemplateReview();
-loadTemplateStats();
-loadTemplateUsage();
-loadTemplateRecommendations();
-loadSampleStats();
-loadSampleRecommendations();
-loadTemplateAuditLog();
-ensureAuditExport();
-ensureTemplateAB();
-setInterval(loadHealthMetrics, 30000);
-setInterval(loadTaskHistory, 15000);
-setInterval(loadRetryAlerts, 30000);
-setInterval(loadOperationsDashboard, 30000);
+
+let managementLoaded = false;
+function loadManagementPanels(force = false) {
+  if (managementLoaded && !force) return;
+  managementLoaded = true;
+  loadRetryJobs();
+  loadRetryAlerts();
+  loadOperationsDashboard();
+  loadCacheStatus();
+  loadHealthMetrics();
+  loadTaskHistory();
+  loadAnswerStats();
+  loadAnswerHistory();
+  loadAnswerReviews();
+  loadSecurityEvents();
+  loadMaintenanceConsole();
+  ensureTracePanel();
+  loadRequestLogs();
+  loadLocalTemplates();
+  ensureTemplatePreview();
+  ensureTemplateHistory();
+  ensureTemplateBackup();
+  loadTemplateReview();
+  loadTemplateStats();
+  loadTemplateUsage();
+  loadTemplateRecommendations();
+  loadSampleStats();
+  loadSampleRecommendations();
+  loadTemplateAuditLog();
+  ensureAuditExport();
+  ensureTemplateAB();
+}
+// Mount static shell panels lazily when entering Management; avoid 20+ startup fetches on #ask.
+document.addEventListener('workspacechange', (event) => {
+  if (event.detail?.view === 'management') loadManagementPanels(false);
+});
+if (location.hash === '#management') loadManagementPanels(false);
+// Poll monitoring panels only while tab is visible and user is actively viewing Management.
+setInterval(() => {
+  if (document.hidden || document.body.dataset.workspace !== 'management') return;
+  loadHealthMetrics();
+  loadRetryAlerts();
+  loadOperationsDashboard();
+}, 30000);
+setInterval(() => {
+  if (document.hidden || document.body.dataset.workspace !== 'management') return;
+  loadTaskHistory();
+}, 15000);
 const restoreTaskBase = restoreTask;
 restoreTask = async function (requestId) {
   try {

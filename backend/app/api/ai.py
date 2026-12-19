@@ -1708,76 +1708,78 @@ def call_deepseek(
 # Safe AI retrieval
 # ============================================================
 
+_SEMANTIC_RETRIEVAL_CACHE: dict[tuple[int, int, str], tuple[float, list[tuple[int, float, str]]]] = {}
+_SEMANTIC_CACHE_TTL = 300.0
+
+
 def safe_semantic_retrieve_concepts(
     db: Session,
     question: str,
     local_only: bool = False,
 ):
     """
-    知识点语义检索。
+    知识点语义检索（本地粗排 + 别名/词元打分优先，减少远程阻塞等待）。
 
-    semantic_retrieve_concepts() 当前返回：
-
-    [
-        {
-            "concept": Concept对象,
-            "similarity": 0.95,
-            "reason": "..."
-        }
-    ]
-
-    如果 DeepSeek 暂时不可用，
-    不让整个请求直接崩溃。
+    返回结构：[{"concept": Concept, "similarity": float, "reason": str}]
     """
+    from app.ai.concept_matcher import rank_local_concepts
 
-    # 常见问题优先走本地匹配，避免为明显命中的知识点调用 LLM。
-    normalized_question = "".join(question.lower().split())
-    local_matches = []
-    for concept in db.query(Concept).all():
-        normalized_name = "".join((concept.name or "").lower().split())
-        if normalized_name and normalized_name in normalized_question:
-            local_matches.append({
-                "concept": concept,
-                "similarity": 1.0,
-                "reason": "知识点名称在问题中直接出现。",
-            })
-    concepts_by_id = {concept.id: concept for concept in db.query(Concept).all()}
-    for alias in db.query(ConceptAlias).all():
-        normalized_alias = "".join((alias.alias or "").lower().split())
-        concept = concepts_by_id.get(alias.concept_id)
-        if normalized_alias and normalized_alias in normalized_question and concept is not None:
-            local_matches.append({
-                "concept": concept,
-                "similarity": 0.98,
-                "reason": f"通过知识点别名“{alias.alias}”匹配。",
-            })
-    if local_matches:
-        unique_matches = {}
-        for item in local_matches:
-            concept_id = item["concept"].id
-            if concept_id not in unique_matches or item["similarity"] > unique_matches[concept_id]["similarity"]:
-                unique_matches[concept_id] = item
-        return sorted(unique_matches.values(), key=lambda item: item["similarity"], reverse=True)[:5]
-
-    # 短输入通常是“定理/概念名称”查询。若本地库未收录，直接交给
-    # 数学回答模型比先等待一次全库语义检索更快，也不会丢失答案质量。
-    if local_only or len(normalized_question) <= 20:
-        print("[AI] skipping semantic retrieval for short unmatched query")
+    normalized_question = "".join((question or "").lower().split())
+    if not normalized_question:
         return []
 
-    try:
-        return semantic_retrieve_concepts(
-            db,
-            question
-        )
+    concepts = db.query(Concept).all()
+    if not concepts:
+        return []
+    aliases = db.query(ConceptAlias).all()
 
+    local_ranked = rank_local_concepts(concepts, aliases, question, limit=6)
+    # Strong local hit (exact name, alias, or high lexical overlap >= 0.72): return immediately (<5ms).
+    if local_ranked and local_ranked[0]["similarity"] >= 0.72:
+        return local_ranked[:5]
+
+    # Short unmatched queries or local_only mode skip remote semantic LLM calls.
+    if local_only or len(normalized_question) <= 20:
+        if not local_ranked:
+            print("[AI] skipping semantic retrieval for short unmatched query")
+        return local_ranked[:5]
+
+    bind_key = id(db.get_bind())
+    cache_key = (bind_key, _knowledge_version, normalized_question[:240])
+    now = time.monotonic()
+    cached_entry = _SEMANTIC_RETRIEVAL_CACHE.get(cache_key)
+    if cached_entry and now - cached_entry[0] < _SEMANTIC_CACHE_TTL:
+        by_id = {c.id: c for c in concepts}
+        rebuilt = [
+            {"concept": by_id[cid], "similarity": sim, "reason": reason}
+            for cid, sim, reason in cached_entry[1]
+            if cid in by_id
+        ]
+        if rebuilt:
+            return rebuilt
+
+    try:
+        semantic_matches = semantic_retrieve_concepts(
+            db,
+            question,
+            limit=6,
+            concepts=concepts,
+            aliases=aliases,
+        )
+        result = semantic_matches or local_ranked[:5]
+        if len(_SEMANTIC_RETRIEVAL_CACHE) > 256:
+            _SEMANTIC_RETRIEVAL_CACHE.clear()
+        _SEMANTIC_RETRIEVAL_CACHE[cache_key] = (
+            now,
+            [(item["concept"].id, float(item.get("similarity") or 0.0), str(item.get("reason") or "")) for item in result],
+        )
+        return result
     except Exception as exc:
         print(
             "[AI] semantic concept retrieval failed:",
             repr(exc)
         )
-
-        return []
+        return local_ranked[:5]
 
 
 def safe_search_similar_problems(

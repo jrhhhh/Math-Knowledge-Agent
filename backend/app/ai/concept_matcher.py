@@ -490,89 +490,160 @@ def resolve_concept(
 # Semantic retrieve concepts
 # ============================================================
 
+_STOP_WORDS = {
+    "什么", "如何", "怎么", "怎样", "请问", "为什么", "为何", "是否", "能否", "可以",
+    "这个", "那个", "哪些", "以及", "有关", "相关", "区别", "联系", "类似", "相似",
+    "一下", "一步", "步骤", "问题", "题目", "概念", "定义", "定理", "证明", "解释",
+    "讲解", "例子", "反例", "the", "and", "for", "with", "that", "this", "from", "what", "how", "why",
+}
+
+
+def _extract_query_terms(text: str) -> tuple[str, list[str], set[str]]:
+    norm = "".join((text or "").lower().split())
+    ascii_tokens = [
+        tok for tok in re.findall(r"[a-z][a-z0-9_]{1,30}", (text or "").lower())
+        if tok not in _STOP_WORDS
+    ]
+    cjk_runs = re.findall(r"[\u4e00-\u9fff]{2,}", norm)
+    bigrams: set[str] = set()
+    for run in cjk_runs:
+        if len(run) <= 4 and run not in _STOP_WORDS:
+            bigrams.add(run)
+        for idx in range(len(run) - 1):
+            bg = run[idx:idx + 2]
+            if bg not in _STOP_WORDS:
+                bigrams.add(bg)
+    return norm, ascii_tokens, bigrams
+
+
+def rank_local_concepts(
+    concepts: list[Concept],
+    aliases: list[ConceptAlias],
+    query: str,
+    limit: int = 30,
+) -> list[dict]:
+    """Fast local lexical + alias + CJK bi-gram concept ranker (<5ms for 1k+ concepts)."""
+    norm_query, ascii_tokens, cjk_bigrams = _extract_query_terms(query)
+    if not norm_query:
+        return []
+    aliases_by_cid: dict[int, list[str]] = {}
+    for alias in aliases:
+        if alias.alias:
+            aliases_by_cid.setdefault(alias.concept_id, []).append(alias.alias)
+
+    scored: list[dict] = []
+    for concept in concepts:
+        name_raw = concept.name or ""
+        norm_name = "".join(name_raw.lower().split())
+        if not norm_name:
+            continue
+        concept_aliases = aliases_by_cid.get(concept.id, [])
+        if norm_name in norm_query:
+            scored.append({
+                "concept": concept,
+                "similarity": 1.0,
+                "reason": "知识点名称在问题中直接出现。",
+            })
+            continue
+        matched_alias = next(
+            (al for al in concept_aliases if al and "".join(al.lower().split()) in norm_query),
+            None,
+        )
+        if matched_alias is not None:
+            scored.append({
+                "concept": concept,
+                "similarity": 0.98,
+                "reason": f"通过知识点别名“{matched_alias}”匹配。",
+            })
+            continue
+
+        # Secondary lexical overlap on name, aliases, field, description
+        name_hay = norm_name + " " + " ".join("".join(a.lower().split()) for a in concept_aliases)
+        field_hay = "".join((concept.field or "").lower().split())
+        desc_hay = "".join((concept.description or "").lower().split())[:240]
+        score = 0.0
+        matched_terms = 0
+
+        for tok in ascii_tokens:
+            if tok in name_hay:
+                score += 4.0
+                matched_terms += 1
+            elif tok in desc_hay or tok in field_hay:
+                score += 1.2
+                matched_terms += 1
+
+        if cjk_bigrams:
+            name_bgs = {norm_name[i:i + 2] for i in range(max(0, len(norm_name) - 1))}
+            name_hits = len(name_bgs & cjk_bigrams)
+            if name_hits:
+                coverage = name_hits / max(1, len(name_bgs))
+                score += 3.5 * name_hits + 2.5 * coverage
+                matched_terms += name_hits
+            else:
+                desc_hits = sum(1 for bg in cjk_bigrams if bg in desc_hay or bg in field_hay)
+                if desc_hits >= 2:
+                    score += 0.9 * min(desc_hits, 5)
+                    matched_terms += desc_hits
+
+        if score >= 2.2 and matched_terms >= 1:
+            similarity = min(0.92, round(0.45 + 0.47 * (1.0 - math.exp(-score / 5.5)), 3))
+            scored.append({
+                "concept": concept,
+                "similarity": similarity,
+                "reason": "与知识点名称、领域或说明高度相关。",
+            })
+
+    scored.sort(key=lambda item: (-item["similarity"], len(item["concept"].name or ""), item["concept"].id))
+    return scored[:limit]
+
+
 def semantic_retrieve_concepts(
     db: Session,
     query: str,
     limit: int = 10,
+    concepts: list[Concept] | None = None,
+    aliases: list[ConceptAlias] | None = None,
 ):
     """
     根据用户问题检索最相关的知识点。
 
-    返回结构：
-
-    [
-        {
-            "concept": Concept对象,
-            "similarity": 0.95,
-            "reason": "..."
-        }
-    ]
-
-    注意：
-    ai.py 当前依赖这个结构。
+    仅将本地粗排 Top-30 候选以紧凑 JSON 送入模型（关闭 thinking、限制 timeout/max_tokens），
+    避免全库千级概念序列化导致 5–10 秒阻塞。
     """
 
-    concepts = (
-        db.query(Concept)
-        .all()
-    )
+    if concepts is None:
+        concepts = db.query(Concept).all()
 
     if not concepts:
         return []
 
-    candidate_data = []
+    if len(concepts) > 30:
+        if aliases is None:
+            aliases = db.query(ConceptAlias).all()
+        pre_ranked = rank_local_concepts(concepts, aliases, query, limit=30)
+        selected_concepts = [item["concept"] for item in pre_ranked]
+        if not selected_concepts:
+            return []
+    else:
+        selected_concepts = concepts
 
-    for concept in concepts:
-
-        candidate_data.append({
+    candidate_data = [
+        {
             "id": concept.id,
             "name": concept.name,
             "type": concept.type,
-            "description": concept.description,
             "field": concept.field,
-            "level": concept.level,
-        })
-
-    prompt = f"""
-你是数学知识图谱检索器。
-
-用户问题：
-
-{query}
-
-数据库中的数学知识点：
-
-{json.dumps(
-    candidate_data,
-    ensure_ascii=False,
-    indent=2
-)}
-
-请从已有知识点中选择与用户问题最相关的知识点。
-
-要求：
-
-1. 最多选择 {limit} 个。
-2. 必须使用数据库中已有知识点。
-3. 不要创造新的知识点。
-4. 如果知识点只是泛相关而不是核心知识，不要选择。
-5. theorem、property、method 都可以选择。
-6. similarity 范围为 0 到 1。
-7. 按相关程度从高到低排序。
-8. reason 简短说明为什么相关。
-
-只返回 JSON：
-
-{{
-    "matches": [
-        {{
-            "concept_id": 5,
-            "similarity": 0.98,
-            "reason": "..."
-        }}
+            "desc": (concept.description or "")[:120],
+        }
+        for concept in selected_concepts
     ]
-}}
-"""
+
+    prompt = (
+        f"用户问题：{query}\n"
+        f"候选知识点 JSON：{json.dumps(candidate_data, ensure_ascii=False, separators=(',', ':'))}\n"
+        f"从中选出最相关的最多 {limit} 个（不相关则为空列表），只返回 JSON："
+        '{"matches":[{"concept_id":5,"similarity":0.95,"reason":"简短理由"}]}'
+    )
 
     try:
 
@@ -581,18 +652,17 @@ def semantic_retrieve_concepts(
             messages=[
                 {
                     "role": "system",
-                    "content": (
-                        "你是严谨的数学知识检索助手。"
-                    )
+                    "content": "你是数学知识图谱检索器，只返回严格 JSON，不得虚构不存在的 concept_id。",
                 },
                 {
                     "role": "user",
-                    "content": prompt
-                }
+                    "content": prompt,
+                },
             ],
-            response_format={
-                "type": "json_object"
-            }
+            response_format={"type": "json_object"},
+            max_tokens=450,
+            timeout=5.0,
+            extra_body={"thinking": {"type": "disabled"}},
         )
 
         content = (

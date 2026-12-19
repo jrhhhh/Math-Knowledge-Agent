@@ -3573,3 +3573,89 @@ body[data-workspace="study-notes"] .topbar { display: none; }
 }
 .cr-draft-preview p:first-child { margin-top: 0; }
 .cr-draft-preview p:last-child { margin-bottom: 0; }
+
+/* ============================================================
+   Shared Rich Markdown (Tables, Quotes, HR, Copyable Code)
+   ============================================================ */
+.md-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 10px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+}
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.md-table th, .md-table td {
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+  vertical-align: top;
+}
+.md-table th:last-child, .md-table td:last-child { border-right: 0; }
+.md-table tbody tr:last-child td { border-bottom: 0; }
+.md-table th {
+  background: var(--bg-surface-2);
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+.md-table tbody tr:nth-child(even) td { background: rgba(127, 173, 232, 0.045); }
+.md-quote {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--accent-soft);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.md-hr {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: 14px 0;
+}
+.md-code-block {
+  margin: 10px 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--bg-surface-2);
+}
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font: 500 11px/1 var(--font-mono);
+  color: var(--ink-muted);
+}
+.md-code-copy {
+  height: 22px;
+  padding: 0 8px !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: var(--r-xs) !important;
+  background: var(--bg-surface-2) !important;
+  color: var(--ink-secondary) !important;
+  font-size: 11px !important;
+  cursor: pointer;
+}
+.md-code-copy:hover { border-color: var(--accent-border) !important; color: var(--accent) !important; }
+.md-code-block pre {
+  margin: 0 !important;
+  padding: 10px 12px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  overflow-x: auto;
+  background: transparent !important;
+}

@@ -542,7 +542,7 @@
       if (!scrollBtn.hidden && composer) {
         const stageRect = chatStage.getBoundingClientRect();
         const compRect = composer.getBoundingClientRect();
-        const fromBottom = Math.max(140, Math.round(stageRect.bottom - compRect.top + 10));
+        const fromBottom = Math.max(150, Math.round(stageRect.bottom - compRect.top + 14));
         scrollBtn.style.bottom = `${fromBottom}px`;
       }
     };
@@ -550,6 +550,7 @@
     new ResizeObserver(syncScrollBtn).observe(timeline);
     if (composer) {
       new ResizeObserver(syncScrollBtn).observe(composer);
+      composer.addEventListener('click', () => requestAnimationFrame(syncScrollBtn));
       chatStage.insertBefore(scrollBtn, composer);
     } else {
       chatStage.appendChild(scrollBtn);
