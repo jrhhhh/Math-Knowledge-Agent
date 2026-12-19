@@ -26,7 +26,7 @@ jobs:
       - name: Verify database backup and restore rehearsal
         run: |
           mkdir -p /tmp/math-agent-backups
-          MATH_AGENT_BACKUP_DIR=/tmp/math-agent-backups ./scripts/backup_db.sh
+          MATH_AGENT_DB_PATH=/tmp/math-agent-unittest.db MATH_AGENT_BACKUP_DIR=/tmp/math-agent-backups ./scripts/backup_db.sh
           backup=$(find /tmp/math-agent-backups -name 'math_agent-*.db' -print -quit)
           ./scripts/check_backup.sh "$backup"
           ./scripts/rehearse_restore.sh "$backup"

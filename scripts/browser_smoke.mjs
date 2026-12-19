@@ -70,7 +70,7 @@ try {
     nodes: [{ id: concept.id, name: concept.name, type: concept.type, field: concept.field, description: concept.description }],
     edges: [],
   }), graphConcept);
-  await page.locator('#graphCanvas .graph-node').click();
+  await page.locator('#graphCanvas [data-graph-node-id]').first().click();
   await page.waitForFunction(() => document.querySelector('#graphConceptCard')?.textContent.includes('紧致性冒烟测试'));
   if (await page.locator('#graphConceptCard.hidden').count()) throw new Error('graph concept card did not open');
   if (await page.locator('[data-learning-concept]').count()) throw new Error('learning path still exposes manual mastery controls');
