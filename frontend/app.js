@@ -272,10 +272,13 @@ function ensureConceptSearch() {
           const networkResponse = await fetch(`${API}/concepts/${button.dataset.conceptId}/network`);
           const network = await networkResponse.json();
           if (!networkResponse.ok) throw new Error(network.detail || '网络读取失败');
+          const conceptLabel = button.querySelector('b').textContent;
+          const loadedStatus = `已加载：${conceptLabel} · ${network.nodes.length} 个节点`;
           renderGraph(network);
-          $('graphStatus').textContent = `已加载：${button.querySelector('b').textContent} · ${network.nodes.length} 个节点`;
+          $('graphStatus').textContent = loadedStatus;
+          queueMicrotask(() => { $('graphStatus').textContent = loadedStatus; });
           results.classList.remove('is-visible');
-          showMessage(`已从数据库加载“${button.querySelector('b').textContent}”的已有知识网络。`);
+          showMessage(`已从数据库加载“${conceptLabel}”的已有知识网络。`);
         } catch (error) { showMessage(`知识网络加载失败：${error.message}`); }
       }));
       results.classList.add('is-visible');

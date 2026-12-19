@@ -71,15 +71,17 @@ try {
     edges: [],
   }), graphConcept);
   await page.locator('#graphCanvas [data-graph-node-id]').first().click();
-  await page.waitForFunction(() => document.querySelector('#graphConceptCard')?.textContent.includes('紧致性冒烟测试'));
+  await page.waitForFunction(() => {
+    const text = document.querySelector('#graphConceptCard')?.textContent || '';
+    return text.includes('紧致性冒烟测试') && text.includes('掌握状态仅由审核后作答更新');
+  });
   if (await page.locator('#graphConceptCard.hidden').count()) throw new Error('graph concept card did not open');
   if (await page.locator('[data-learning-concept]').count()) throw new Error('learning path still exposes manual mastery controls');
-  if (!(await page.locator('#graphConceptCard').textContent()).includes('掌握状态仅由审核后作答更新')) throw new Error('evidence-driven mastery notice missing');
   await page.locator('#graphConceptCard [data-gc-tab="path"]').click();
   await page.waitForFunction(() => document.querySelector('#graphConceptCard .path-study-step') !== null);
   if (!(await page.locator('#graphConceptCard').textContent()).includes('建议优先')) throw new Error('learning path recommendation missing from path tab');
   await page.getByRole('link', { name: '实验', exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#labStatus')?.textContent.includes('计算完成'), null, { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector('#labStatus')?.textContent.includes('已更新'), null, { timeout: 20000 });
   if (!(await page.locator('#labResult').textContent()).includes('双侧导数 = 2')) throw new Error('symbolic derivative missing');
   if (await page.locator('#labFunction option').count() !== 31) throw new Error('common function catalog incomplete');
   await page.getByRole('button', { name: '高等代数', exact: true }).click();
@@ -91,13 +93,14 @@ try {
   if (!(await page.locator('#labResult').textContent()).includes('没有实特征方向')) throw new Error('complex eigenvalue example incorrectly plots real eigenvectors');
   await page.locator('#labMatrixPreset').selectOption('four');
   await page.waitForFunction(() => document.querySelector('#labMatrixResults details[open] tbody')?.children.length === 15, null, { timeout: 20000 });
+  await page.getByRole('button', { name: '数学分析', exact: true }).click();
   await page.getByRole('button', { name: '积分', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#labResult')?.textContent.includes('定积分 = 0.3333333'), null, { timeout: 20000 });
   await page.locator('#labFunction').selectOption('reciprocal');
   await page.locator('#labExpression').fill('1/(x-1.5)');
-  await page.getByRole('button', { name: '计算并绘图' }).click();
-  await page.waitForFunction(() => document.querySelector('#labStatus')?.textContent.includes('跨越'), null, { timeout: 20000 });
-  if (await page.locator('#labPlot polyline').count()) throw new Error('invalid integral retained stale plot');
+  await page.locator('#labCompute').click();
+  await page.waitForFunction(() => document.querySelector('#labResult')?.textContent.includes('跨越'), null, { timeout: 20000 });
+  if (await page.locator('#labPlot > g rect').count()) throw new Error('invalid integral retained stale Riemann rectangles');
   console.log(`Browser smoke passed: ${formulaCount} MathJax formulas rendered.`);
 } finally {
   await browser.close();
