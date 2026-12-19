@@ -183,6 +183,32 @@ class ConversationTests(unittest.TestCase):
         self.assertTrue(rebuilt["context"]["anchors"]["lemmas"])
         self.assertEqual(get_conversation_context(conversation["id"], self.db)["budget"]["message_count"], 12)
 
+    def test_conversation_search_and_markdown_export(self):
+        from app.api.conversations import export_conversation_markdown, list_conversations
+
+        c1 = create_conversation(ConversationCreate(title="鲁歇定理讨论"), self.db)
+        c2 = create_conversation(ConversationCreate(title="特征值验算"), self.db)
+        with patch("app.api.conversations._ask_impl", return_value={
+            "answer": r"结论：\(\lim_{x\to 0}\frac{\sin x}{x}=1\)。",
+            "answer_id": 10,
+            "answer_source": "symbolic_math_tool",
+            "agent_tool_evidence": [{"status": "computed", "method": "bounded_sympy_limit"}],
+        }):
+            create_message(c1["id"], MessageCreate(content="解释鲁歇定理的条件"), self.db)
+            create_message(c2["id"], MessageCreate(content="求矩阵特征值"), self.db)
+
+        hits = list_conversations(q="鲁歇", db=self.db)["items"]
+        self.assertEqual([x["id"] for x in hits], [c1["id"]])
+        body_hits = list_conversations(q="sin x", db=self.db)["items"]
+        self.assertEqual(len(body_hits), 2)
+
+        exported = export_conversation_markdown(c1["id"], self.db)
+        md = exported.body.decode("utf-8")
+        self.assertIn("# 鲁歇定理讨论", md)
+        self.assertIn(r"\(\lim_{x\to 0}\frac{\sin x}{x}=1\)", md)
+        self.assertIn("SymPy 符号验算", md)
+        self.assertIn("bounded_sympy_limit", md)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,11 @@ try {
   const formulaCount = await page.locator('mjx-container').count();
   if (formulaCount < 5) throw new Error(`expected at least 5 rendered formulas, got ${formulaCount}`);
   await page.goto(`${base}/index.html`, { waitUntil: 'networkidle' });
+  const startupOpsHits = [];
+  page.on('request', req => {
+    const url = req.url();
+    if (url.includes('/ai/ops-dashboard') || url.includes('/ai/retry-alerts')) startupOpsHits.push(url);
+  });
   if (!(await page.getByRole('heading', { name: '推理结果' }).isVisible())) throw new Error('main response panel missing');
   await page.waitForSelector('#conversationList');
   if (!(await page.getByRole('button', { name: '新建对话' }).isVisible())) throw new Error('conversation workspace missing');
@@ -19,6 +24,29 @@ try {
   if (await page.locator('#conversationList .conversation-item').filter({ hasText: '0 条消息' }).count()) {
     throw new Error('empty conversations should not appear in history');
   }
+  // Verify SymPy controlled symbolic agent workflow & presets
+  await page.locator('details.composer-tools summary').click();
+  await page.locator('[data-sympy-preset*="矩阵"]').click();
+  await page.locator('#runAgentButton').click();
+  await page.waitForFunction(() => document.querySelector('#answer')?.textContent.includes('SymPy 符号计算与验算'), null, { timeout: 15000 });
+  if (!(await page.locator('#answer').textContent()).includes('已得出受控工具证据')) {
+    throw new Error('SymPy agent step card did not complete with evidence');
+  }
+  // Verify backend OCR cleaner & SymPy ODE endpoints
+  const apiChecks = await page.evaluate(async () => {
+    const sym = await fetch(`${window.MATH_AGENT_API}/ai/tools/symbolic`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'solve_ode', equation: "y'' + y = 0" }),
+    }).then(r => r.json());
+    const ocr = await fetch(`${window.MATH_AGENT_API}/textbooks/clean-preview`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '定 理 1：x <= 0 => x != 1', mode: 'unicode' }),
+    }).then(r => r.json());
+    return { sym, ocr };
+  });
+  if (!apiChecks.sym?.verified_by_substitution) throw new Error('SymPy ODE checkodesol verification failed');
+  if (apiChecks.ocr?.cleaned !== '定理 1：x ≤ 0 ⇒ x ≠ 1') throw new Error(`unexpected OCR cleanup: ${apiChecks.ocr?.cleaned}`);
+  if (startupOpsHits.length) throw new Error(`unexpected management polling on #ask: ${startupOpsHits.join(', ')}`);
   const graphConcept = await page.evaluate(async () => {
     const name = '紧致性冒烟测试';
     const field = '拓扑学';
@@ -45,9 +73,11 @@ try {
   await page.locator('#graphCanvas .graph-node').click();
   await page.waitForFunction(() => document.querySelector('#graphConceptCard')?.textContent.includes('紧致性冒烟测试'));
   if (await page.locator('#graphConceptCard.hidden').count()) throw new Error('graph concept card did not open');
-  if (!(await page.locator('#graphConceptCard').textContent()).includes('推荐学习')) throw new Error('learning path missing from graph concept card');
   if (await page.locator('[data-learning-concept]').count()) throw new Error('learning path still exposes manual mastery controls');
-  if (!(await page.locator('#graphConceptCard').textContent()).includes('掌握状态只由审核后的作答证据更新')) throw new Error('evidence-driven mastery notice missing');
+  if (!(await page.locator('#graphConceptCard').textContent()).includes('掌握状态仅由审核后作答更新')) throw new Error('evidence-driven mastery notice missing');
+  await page.locator('#graphConceptCard [data-gc-tab="path"]').click();
+  await page.waitForFunction(() => document.querySelector('#graphConceptCard .path-study-step') !== null);
+  if (!(await page.locator('#graphConceptCard').textContent()).includes('建议优先')) throw new Error('learning path recommendation missing from path tab');
   await page.getByRole('link', { name: '实验', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#labStatus')?.textContent.includes('计算完成'), null, { timeout: 20000 });
   if (!(await page.locator('#labResult').textContent()).includes('双侧导数 = 2')) throw new Error('symbolic derivative missing');

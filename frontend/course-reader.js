@@ -997,6 +997,107 @@ $('crScrollBottom')?.addEventListener('click', () => {
   $('crMessages')?.scrollTo({ top: $('crMessages').scrollHeight, behavior: 'smooth' });
 });
 
+/* In-Reader Controlled SymPy Verifier */
+const crSympyHints = {
+  limit: { expr: '例如：sin(x)/x', extra: '趋近点，如 0 或 oo', showExtra: true, defaultExtra: '0' },
+  symbolic_differentiate: { expr: '例如：sin(x)*exp(x)', extra: '导数阶数（1–6）', showExtra: true, defaultExtra: '1' },
+  indefinite_integral: { expr: '例如：x*exp(x)', extra: '', showExtra: false, defaultExtra: '' },
+  series: { expr: '例如：sin(x)', extra: '展开阶数（1–10）', showExtra: true, defaultExtra: '5' },
+  matrix_analysis: { expr: '例如：[[2,1],[1,2]]', extra: '', showExtra: false, defaultExtra: '' },
+  solve_ode: { expr: "例如：y'' + y = 0", extra: '', showExtra: false, defaultExtra: '' },
+  solve_equation: { expr: '例如：x^3 - 6*x^2 + 11*x - 6 = 0', extra: '', showExtra: false, defaultExtra: '' },
+};
+
+function syncCrSympyPlaceholders() {
+  const op = $('crSympyOp')?.value || 'limit';
+  const cfg = crSympyHints[op] || crSympyHints.limit;
+  if ($('crSympyExpr')) $('crSympyExpr').placeholder = cfg.expr;
+  if ($('crSympyExtra')) {
+    $('crSympyExtra').hidden = !cfg.showExtra;
+    $('crSympyExtra').placeholder = cfg.extra;
+    if (cfg.showExtra && !$('crSympyExtra').value) $('crSympyExtra').value = cfg.defaultExtra;
+  }
+}
+
+$('crSympyOp')?.addEventListener('change', () => {
+  if ($('crSympyExtra')) $('crSympyExtra').value = '';
+  syncCrSympyPlaceholders();
+});
+syncCrSympyPlaceholders();
+
+$('crSympyToggle')?.addEventListener('click', () => {
+  const panel = $('crSympyPanel');
+  if (!panel) return;
+  const open = panel.hidden;
+  panel.hidden = !open;
+  $('crSympyToggle').setAttribute('aria-expanded', String(open));
+  if (open) $('crSympyExpr')?.focus();
+});
+$('crSympyClose')?.addEventListener('click', () => {
+  if ($('crSympyPanel')) $('crSympyPanel').hidden = true;
+  $('crSympyToggle')?.setAttribute('aria-expanded', 'false');
+});
+
+async function runCrSympyVerify() {
+  const op = $('crSympyOp')?.value || 'limit';
+  const raw = ($('crSympyExpr')?.value || '').trim();
+  const extra = ($('crSympyExtra')?.value || '').trim();
+  const out = $('crSympyOut');
+  const btn = $('crSympyRun');
+  if (!raw || !out || !btn) { if (out) { out.hidden = false; out.textContent = '请输入待验算的表达式、矩阵或方程。'; } return; }
+  const payload = { operation: op };
+  try {
+    if (op === 'matrix_analysis') {
+      const safeJson = raw.replace(/，/g, ',').replace(/([+-]?\d+\/\d+)/g, '"$1"');
+      payload.matrix = JSON.parse(safeJson);
+    } else if (op === 'solve_ode' || op === 'solve_equation') {
+      payload.equation = raw;
+    } else {
+      payload.expression = raw;
+      if (op === 'limit') payload.point = extra || '0';
+      if (op === 'symbolic_differentiate') payload.order = Math.max(1, Math.min(6, Number(extra) || 1));
+      if (op === 'series') payload.order = Math.max(1, Math.min(10, Number(extra) || 5));
+    }
+  } catch {
+    out.hidden = false;
+    out.textContent = '矩阵请使用二维数组格式，例如 [[2,1],[1,2]]。';
+    return;
+  }
+  btn.disabled = true;
+  out.hidden = false;
+  out.textContent = 'SymPy 正在精确计算并核验…';
+  try {
+    const r = await request('/ai/tools/symbolic', 'POST', payload);
+    let summary = '';
+    if (r.operation === 'limit') summary = `\\(\\lim_{${r.variable}\\to ${r.point_latex}} (${r.expression_latex}) = ${r.value_latex}\\)`;
+    else if (r.operation === 'symbolic_differentiate') summary = `${r.order} 阶导数：\\(${r.derivative_latex}\\)`;
+    else if (r.operation === 'indefinite_integral') summary = `不定积分：\\(${r.antiderivative_latex} + C\\)${r.verified_by_differentiation ? '（已求导反验）' : ''}`;
+    else if (r.operation === 'series') summary = `${r.order} 阶展开：\\(${r.series_latex}\\)`;
+    else if (r.operation === 'matrix_analysis') {
+      const eigs = (r.eigenvalues || []).map(e => `\\(${e.latex}\\)`).join('、');
+      summary = `秩 ${r.rank}${r.square ? `，det = \\(${r.determinant_latex}\\)，tr = \\(${r.trace_latex}\\)${eigs ? `，特征值 ${eigs}` : ''}` : ''}`;
+    } else if (r.operation === 'solve_ode') summary = `通解：${(r.solutions_latex || []).map(x => `\\(${x}\\)`).join('；')}${r.verified_by_substitution ? '（checkodesol 通过）' : ''}`;
+    else if (r.operation === 'solve_equation') summary = `解：${(r.solutions_latex || []).map(x => `\\(${x}\\)`).join('，') || '无封闭解'}${r.all_roots_verified ? '（已代回核验）' : ''}`;
+    else summary = escape(r.assumptions || '验算完成');
+
+    out.innerHTML = `<div class="cr-sympy-res"><span class="source-badge is-tool">SymPy 已核验</span><div class="cr-sympy-math">${summary}</div><button type="button" class="cr-sympy-ask">带入伴读追问 ↗</button></div>`;
+    math(out);
+    out.querySelector('.cr-sympy-ask')?.addEventListener('click', () => {
+      $('crQuestion').value = `结合当前教材页，帮我逐步推导并解释以下 SymPy 已验证结果（${op}: ${raw}）：\n已验证结论：${r.value || r.derivative || r.antiderivative || r.series || (r.solutions || []).join(', ') || r.determinant || ''}`;
+      $('crQuestion').focus();
+    });
+  } catch (err) {
+    out.textContent = `验算失败：${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('crSympyRun')?.addEventListener('click', runCrSympyVerify);
+$('crSympyExpr')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); runCrSympyVerify(); }
+});
+
 $('crAskForm').onsubmit = e => { e.preventDefault(); send(); };
 const suggestions = {
   explain: '请解释这段教材的概念、条件与含义。',

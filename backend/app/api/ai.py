@@ -26,7 +26,7 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, RateLimi
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.ai.agent_controller import extract_calculus_request, plan_next_action
+from app.ai.agent_controller import extract_calculus_request, plan_next_action, wants_step_derivation
 from app.ai.analyzer import (
     backup_client,
     backup_model,
@@ -354,6 +354,7 @@ class AskRequest(BaseModel):
     agent_parameters: dict = Field(default_factory=dict)
     teaching_mode: Literal["explain", "hint"] = "explain"
     deep_thinking: bool = False
+    explain_with_model: bool = False
     include_unreviewed_drafts: bool = False
     include_study_notes: bool = True
     pinned_concept_ids: list[int] = Field(default_factory=list, max_length=20)
@@ -1075,45 +1076,82 @@ def _ask_impl(
     deterministic_identity = any(item.get("evidence_type") == "polynomial_identity" for item in agent_tool_evidence)
     calculus_evidence = next((item for item in agent_tool_evidence if item.get("evidence_type") in {"symbolic_derivative", "exact_definite_integral"}), None)
     symbolic_evidence = next((item for item in agent_tool_evidence if item.get("evidence_type") == "symbolic_math" and item.get("status") == "computed"), None)
+    symbolic_guided_mode = symbolic_evidence is not None and (bool(request.explain_with_model) or wants_step_derivation(user_question))
     tool_boundary = next((item for item in agent_tool_evidence if (item.get("status") == "tool_error" and item.get("planned_action") in {"exact_calculus", "symbolic_math", "polynomial_identity"}) or (item.get("status") == "needs_clarification" and item.get("planned_action") == "request_clarification")), None)
-    deterministic_tool_answer = deterministic_identity or calculus_evidence is not None or symbolic_evidence is not None or tool_boundary is not None
+    deterministic_tool_answer = deterministic_identity or calculus_evidence is not None or (symbolic_evidence is not None and not symbolic_guided_mode) or tool_boundary is not None
     if deterministic_tool_answer:
         stream_callback = None
-    answer_source = "exact_tool" if deterministic_tool_answer else "deepseek"
+    answer_source = "exact_tool" if deterministic_tool_answer else ("symbolic_math_guided" if symbolic_guided_mode else "deepseek")
     reasoning_parts: list[str] = []
     def on_reasoning_chunk(text: str):
         reasoning_parts.append(text)
         if reasoning_callback is not None:
             reasoning_callback(text)
     try:
-        if not deterministic_tool_answer:
-            emit_progress("深度思考推导中" if request.deep_thinking else "等待 DeepSeek 响应")
+        if symbolic_guided_mode:
+            emit_progress("SymPy 已验算，正在展开分步推导")
+            locked_summary = format_symbolic_answer(symbolic_evidence)
+            guided_prompt = (
+                f"用户问题：{user_question}\n\n"
+                "【已由受控 SymPy 符号引擎精确计算并核验的锁定结论（严禁篡改）】\n"
+                f"{locked_summary}\n\n"
+                "请严格围绕上述已验证结论，分步骤写出清晰、完整的教学推导过程：\n"
+                "1. 列出关键方法、公式或定理条件；\n"
+                "2. 给出逐步演算过程，每一步与已验证结论保持严格一致；\n"
+                "3. 简明补充几何直观、适用范围或常见易错点。\n"
+                "公式使用 \\( ... \\) 或 \\[ ... \\]，不要编造与锁定结果冲突的数值。"
+            )
+            answer = call_deepseek(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "你是一名严谨的中文数学导师。当系统提供 SymPy 已验证结论时，"
+                            "你必须锁定该结论作为最终答案，只负责展开清晰严谨的分步推导与直观解释，严禁篡改最终计算结果。"
+                        ),
+                    },
+                    {"role": "user", "content": guided_prompt},
+                ],
+                max_retries=1,
+                max_tokens=primary_max_tokens,
+                timeout=remaining_generation_timeout(deadline, primary_timeout),
+                on_chunk=stream_callback,
+                on_reasoning=on_reasoning_chunk if request.deep_thinking else None,
+                cancel_event=cancel_event,
+                circuit_enabled=True,
+                extra_body=model_extra_body,
+            )
+            answer_source = "symbolic_math_guided"
+            print("[Timing] symbolic-guided final answer: %.2fs" % (time.perf_counter() - started_at))
+        else:
+            if not deterministic_tool_answer:
+                emit_progress("深度思考推导中" if request.deep_thinking else "等待 DeepSeek 响应")
 
-        answer = "" if deterministic_tool_answer else call_deepseek(
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "你是一名专业、严谨的数学知识助手，"
-                        "擅长数学证明、数学知识图谱、"
-                        "历史题目检索和数学题目分析。"
-                    )
-                },
-                {
-                    "role": "user",
-                    "content": primary_prompt
-                }
-            ],
-            max_retries=1,
-            max_tokens=primary_max_tokens,
-            timeout=remaining_generation_timeout(deadline, primary_timeout),
-            on_chunk=stream_callback,
-            on_reasoning=on_reasoning_chunk if request.deep_thinking else None,
-            cancel_event=cancel_event,
-            circuit_enabled=True,
-            extra_body=model_extra_body,
-        )
-        print("[Timing] final answer: %.2fs" % (time.perf_counter() - started_at))
+            answer = "" if deterministic_tool_answer else call_deepseek(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "你是一名专业、严谨的数学知识助手，"
+                            "擅长数学证明、数学知识图谱、"
+                            "历史题目检索和数学题目分析。"
+                        )
+                    },
+                    {
+                        "role": "user",
+                        "content": primary_prompt
+                    }
+                ],
+                max_retries=1,
+                max_tokens=primary_max_tokens,
+                timeout=remaining_generation_timeout(deadline, primary_timeout),
+                on_chunk=stream_callback,
+                on_reasoning=on_reasoning_chunk if request.deep_thinking else None,
+                cancel_event=cancel_event,
+                circuit_enabled=True,
+                extra_body=model_extra_body,
+            )
+            print("[Timing] final answer: %.2fs" % (time.perf_counter() - started_at))
 
     except RequestCancelledError:
         raise
@@ -1124,73 +1162,80 @@ def _ask_impl(
             "[AI] final answer generation failed:",
             repr(exc)
         )
-        degradation.append("primary_failed")
-        set_task_status(request_id, "degraded", "主模型失败，执行降级", repr(exc), db=db, question=user_question)
+        if symbolic_guided_mode and symbolic_evidence is not None:
+            # Never lose a verified SymPy answer if the model call fails.
+            degradation.append("symbolic_guided_fallback")
+            answer = format_symbolic_answer(symbolic_evidence)
+            answer_source = "symbolic_math_tool"
+            set_task_status(request_id, "degraded", "分步讲解模型暂不可用，已返回 SymPy 精确验算结果", repr(exc), db=db, question=user_question)
+        else:
+            degradation.append("primary_failed")
+            set_task_status(request_id, "degraded", "主模型失败，执行降级", repr(exc), db=db, question=user_question)
 
-        # 若配置了备用 OpenAI 兼容服务，先切换供应商，避免再次消耗主服务超时。
-        if backup_client is not None:
-            try:
+            # 若配置了备用 OpenAI 兼容服务，先切换供应商，避免再次消耗主服务超时。
+            if backup_client is not None:
+                try:
+                    answer = call_deepseek(
+                        messages=[{"role": "system", "content": "你是一名严谨的中文数学教师，直接给出可靠答案。"}, {"role": "user", "content": user_question}],
+                        max_retries=1, max_tokens=primary_max_tokens, timeout=remaining_generation_timeout(deadline, 30.0),
+                        on_chunk=stream_callback,
+                        cancel_event=cancel_event,
+                        extra_body={"thinking": {"type": "disabled"}} if stream_callback else None,
+                        provider_client=backup_client, model=backup_model,
+                    )
+                    answer_source = "backup_model"
+                    degradation.append("backup_model")
+                    set_task_status(request_id, "generating", "备用模型生成", db=db, question=user_question)
+                    print("[AI] backup model answered")
+                except RequestCancelledError:
+                    raise
+                except Exception as backup_exc:
+                    print("[AI] backup model failed:", repr(backup_exc))
+                    answer = None
+            else:
+                answer = None
+
+            # 第一轮使用图谱上下文；若模型返回空内容或超时，改用更长时限的
+            # 纯数学回答请求，避免无关的知识库兜底替代真正答案。
+            if not answer:
+              try:
                 answer = call_deepseek(
-                    messages=[{"role": "system", "content": "你是一名严谨的中文数学教师，直接给出可靠答案。"}, {"role": "user", "content": user_question}],
-                    max_retries=1, max_tokens=primary_max_tokens, timeout=remaining_generation_timeout(deadline, 30.0),
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": (
+                                "你是一名严谨的中文数学教师。直接回答问题；"
+                                "若问题是定理，给出定理陈述、条件和证明思路或完整证明。"
+                            ),
+                        },
+                        {
+                            "role": "user",
+                            "content": (
+                                f"请认真回答以下数学问题，不要提及知识库或系统状态：\n\n{user_question}"
+                            ),
+                        },
+                    ],
+                    max_retries=1,
+                    max_tokens=1800,
+                    timeout=remaining_generation_timeout(deadline, 60.0),
                     on_chunk=stream_callback,
                     cancel_event=cancel_event,
-                    extra_body={"thinking": {"type": "disabled"}} if stream_callback else None,
-                    provider_client=backup_client, model=backup_model,
+                    circuit_enabled=True,
+                    extra_body={"thinking": {"type": "disabled"}},
                 )
-                answer_source = "backup_model"
-                degradation.append("backup_model")
-                set_task_status(request_id, "generating", "备用模型生成", db=db, question=user_question)
-                print("[AI] backup model answered")
-            except RequestCancelledError:
+                answer_source = "deepseek_extended"
+                degradation.append("extended_primary")
+                set_task_status(request_id, "generating", "延长生成", db=db, question=user_question)
+                print("[Timing] extended answer: %.2fs" % (time.perf_counter() - started_at))
+              except RequestCancelledError:
                 raise
-            except Exception as backup_exc:
-                print("[AI] backup model failed:", repr(backup_exc))
-                answer = None
-        else:
-            answer = None
-
-        # 第一轮使用图谱上下文；若模型返回空内容或超时，改用更长时限的
-        # 纯数学回答请求，避免无关的知识库兜底替代真正答案。
-        if not answer:
-          try:
-            answer = call_deepseek(
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "你是一名严谨的中文数学教师。直接回答问题；"
-                            "若问题是定理，给出定理陈述、条件和证明思路或完整证明。"
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": (
-                            f"请认真回答以下数学问题，不要提及知识库或系统状态：\n\n{user_question}"
-                        ),
-                    },
-                ],
-                max_retries=1,
-                max_tokens=1800,
-                timeout=remaining_generation_timeout(deadline, 60.0),
-                on_chunk=stream_callback,
-                cancel_event=cancel_event,
-                circuit_enabled=True,
-                extra_body={"thinking": {"type": "disabled"}},
-            )
-            answer_source = "deepseek_extended"
-            degradation.append("extended_primary")
-            set_task_status(request_id, "generating", "延长生成", db=db, question=user_question)
-            print("[Timing] extended answer: %.2fs" % (time.perf_counter() - started_at))
-          except RequestCancelledError:
-            raise
-          except Exception as retry_exc:
-            print("[AI] extended answer generation failed:", repr(retry_exc))
-            answer = local_math_answer(user_question, db)
-            answer_source = "local_fallback"
-            degradation.append("local_fallback")
-            set_task_status(request_id, "degraded", "本地数学兜底", db=db, question=user_question)
-            print("[AI] using deterministic local fallback")
+              except Exception as retry_exc:
+                print("[AI] extended answer generation failed:", repr(retry_exc))
+                answer = local_math_answer(user_question, db)
+                answer_source = "local_fallback"
+                degradation.append("local_fallback")
+                set_task_status(request_id, "degraded", "本地数学兜底", db=db, question=user_question)
+                print("[AI] using deterministic local fallback")
 
     # ========================================================
     # 8. 返回完整结果
@@ -1237,7 +1282,7 @@ def _ask_impl(
         answer += f"\n适用范围：{item['assumptions']}"
         answer_source = "exact_calculus_tool"
         answer, formula_fixes = repair_formula(answer)
-    if symbolic_evidence is not None:
+    if symbolic_evidence is not None and not symbolic_guided_mode:
         answer = format_symbolic_answer(symbolic_evidence)
         answer_source = "symbolic_math_tool"
         answer, formula_fixes = repair_formula(answer)

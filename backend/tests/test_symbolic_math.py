@@ -158,6 +158,29 @@ class SymbolicMathApiIntegrationTests(unittest.TestCase):
             self.assertEqual(ask_body["agent_tool_evidence"][0]["value"], "1")
             self.assertIn("= 1", ask_body["answer"])
 
+    def test_symbolic_locked_deepseek_derivation_and_graceful_fallback(self):
+        from unittest.mock import patch
+
+        with patch("app.api.ai.call_deepseek", return_value="令 u=x, dv=e^x dx，由分部积分得 \\((x-1)e^x + C\\)。") as mock_llm:
+            res = self.client.post("/ai/ask", json={"question": "求不定积分 x*exp(x)，请给出分部积分详细步骤", "agent_mode": True})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        mock_llm.assert_called_once()
+        # Verify the SymPy verified answer was injected into the locked prompt
+        sent_prompt = mock_llm.call_args.kwargs["messages"][1]["content"]
+        self.assertIn("已由受控 SymPy 符号引擎精确计算并核验的锁定结论", sent_prompt)
+        self.assertEqual(body["answer_source"], "symbolic_math_guided")
+        self.assertTrue(body["agent_tool_evidence"][0]["verified_by_differentiation"])
+
+        # Explicit explain_with_model flag + fallback when LLM errors must still return verified SymPy answer
+        with patch("app.api.ai.call_deepseek", side_effect=TimeoutError("timeout")):
+            fb = self.client.post("/ai/ask", json={"question": "求极限 sin(x)/x，x 趋于 0", "agent_mode": True, "explain_with_model": True})
+        self.assertEqual(fb.status_code, 200)
+        fb_body = fb.json()
+        self.assertEqual(fb_body["answer_source"], "symbolic_math_tool")
+        self.assertIn("= 1", fb_body["answer"])
+        self.assertIn("symbolic_guided_fallback", fb_body["degradation"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -150,6 +150,26 @@ def _extract_json_brackets(text: str) -> list:
     return results
 
 
+_DERIVATION_CUES = (
+    "步骤", "过程", "怎么算", "怎么求", "如何推导", "推导",
+    "详细", "分部", "换元", "几何意义", "原理", "讲解", "解释",
+)
+
+
+def wants_step_derivation(question: str) -> bool:
+    text = str(question or "")
+    return any(cue in text for cue in _DERIVATION_CUES)
+
+
+def _strip_instruction_tail(text: str) -> str:
+    cleaned = re.sub(
+        r"(?:[，,;；]\s*(?:并且?|而且|请|要求)?|(?:并且?|而且|请|要求)\s*)(?:写出|给出|说明|解释|展开(?:推导|步骤|过程|说明|讲解)|展示|附带|讲讲|推导).*$",
+        "",
+        str(text or "").strip(),
+    )
+    return cleaned.strip().rstrip("，,;；。.")
+
+
 def extract_symbolic_request(question: str, parameters: dict | None = None) -> dict | None:
     """Recognize bounded SymPy requests (limits, indefinite integrals, series, matrices, linear systems, ODEs, equations)."""
     supplied = parameters or {}
@@ -160,12 +180,13 @@ def extract_symbolic_request(question: str, parameters: dict | None = None) -> d
     text = question.strip().rstrip("。.!?！？；;").strip()
     if any(word in text for word in ("证明", "为什么", "为何")):
         return None
+    core_text = _strip_instruction_tail(text)
 
     # 1. Limits: 求极限 sin(x)/x，x 趋于 0 / 求右极限 1/x，x -> 0+
-    if "极限" in text:
+    if "极限" in core_text:
         lim_match = re.search(
             r"(?:求|计算)?\s*(左|右)?极限\s*[:：]?\s*(.+?)\s*[，,;；(（]\s*([xtun])\s*(?:趋于|趋近于|->|→)\s*([+-]?(?:oo|inf|∞|pi|π|[0-9./+-]+|[A-Za-z0-9*/+-]+?))([+-])?\s*[)）]?\s*$",
-            text,
+            core_text,
             re.IGNORECASE,
         )
         if lim_match:
@@ -180,8 +201,8 @@ def extract_symbolic_request(question: str, parameters: dict | None = None) -> d
             }
 
     # 2. ODE: 解微分方程 y'' + y = 0 / 求解常微分方程 y' + 2y = 0
-    if any(word in text for word in ("微分方程", "ODE", "ode")):
-        ode_match = re.search(r"(?:求解|解)?\s*(?:常?微分方程|ODE)\s*[:：]?\s*(.+)$", text, re.IGNORECASE)
+    if any(word in core_text for word in ("微分方程", "ODE", "ode")):
+        ode_match = re.search(r"(?:求解|解)?\s*(?:常?微分方程|ODE)\s*[:：]?\s*(.+)$", core_text, re.IGNORECASE)
         if ode_match:
             eq = ode_match.group(1).strip()
             if "'" in eq or "dy/dx" in eq or "d^2y/dx^2" in eq or "d2y/dx2" in eq:
@@ -203,10 +224,10 @@ def extract_symbolic_request(question: str, parameters: dict | None = None) -> d
             return {"operation": "matrix_analysis", "matrix": mat}
 
     # 5. Taylor / Maclaurin series: 泰勒展开 sin(x) 到 5 阶 / 麦克劳林展开 exp(x)
-    if any(word in text for word in ("泰勒展开", "麦克劳林展开", "泰勒级数", "级数展开")):
+    if any(word in core_text for word in ("泰勒展开", "麦克劳林展开", "泰勒级数", "级数展开")):
         ser_match = re.search(
             r"(?:求|计算)?\s*(?:泰勒展开|麦克劳林展开|泰勒级数|级数展开)\s*[:：]?\s*([^，,;；到]+?)(?:\s*[，,;；]?\s*(?:在\s*x\s*=\s*([^\s，,;；到]+))?\s*(?:展开)?(?:到\s*(\d+)\s*阶)?)?$",
-            text,
+            core_text,
         )
         if ser_match:
             expr_raw, pt_raw, order_raw = ser_match.groups()
@@ -219,24 +240,24 @@ def extract_symbolic_request(question: str, parameters: dict | None = None) -> d
             }
 
     # 6. Indefinite integral / antiderivative: 求不定积分 x*exp(x) / 求原函数 sin(x)*cos(x)
-    indef_match = re.search(r"(?:求|计算)?\s*(?:不定积分|原函数)\s*[:：]?\s*(.+)$", text)
+    indef_match = re.search(r"(?:求|计算)?\s*(?:不定积分|原函数)\s*[:：]?\s*(.+)$", core_text)
     if indef_match:
         expr_raw = re.sub(r"\s*d[xt]\s*$", "", indef_match.group(1).strip())
         return {"operation": "indefinite_integral", "expression": _parse_calculus_expression(expr_raw)}
 
     # 7. Higher-order or explicit symbolic derivative: 求二阶导数 sin(x)*exp(x) / 符号求导 sin(x)*exp(x)
-    higher_match = re.search(r"(?:求|计算)?\s*([一二三四五六]|[2-6])\s*阶导数?\s*[:：]?\s*(.+)$", text)
+    higher_match = re.search(r"(?:求|计算)?\s*([一二三四五六]|[2-6])\s*阶导数?\s*[:：]?\s*(.+)$", core_text)
     if higher_match:
         ord_raw, expr_raw = higher_match.groups()
         order = _CN_ORDER_MAP.get(ord_raw) or int(ord_raw)
         return {"operation": "symbolic_differentiate", "expression": _parse_calculus_expression(expr_raw), "order": order}
-    sym_diff_match = re.search(r"(?:SymPy\s*求导|符号求导)\s*[:：]?\s*(.+)$", text, re.IGNORECASE)
+    sym_diff_match = re.search(r"(?:SymPy\s*求导|符号求导)\s*[:：]?\s*(.+)$", core_text, re.IGNORECASE)
     if sym_diff_match:
         return {"operation": "symbolic_differentiate", "expression": _parse_calculus_expression(sym_diff_match.group(1)), "order": 1}
 
     # 8. Equation solving: 解方程 x^3 - 6*x^2 + 11*x - 6 = 0
-    eq_match = re.search(r"(?:求解|解)\s*方程\s*[:：]?\s*(.+)$", text)
-    if eq_match and "微分" not in text and "线性方程组" not in text:
+    eq_match = re.search(r"(?:求解|解)\s*方程\s*[:：]?\s*(.+)$", core_text)
+    if eq_match and "微分" not in core_text and "线性方程组" not in core_text:
         eq = eq_match.group(1).strip()
         if "=" in eq or "x" in eq:
             return {"operation": "solve_equation", "equation": eq}

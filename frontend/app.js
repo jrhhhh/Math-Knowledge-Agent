@@ -19,8 +19,6 @@ window.fetch = (input, init = {}) => {
   if (match) lastAskRequestId = decodeURIComponent(match[1]);
   return trackedFetch(input, init);
 };
-function notifySecurityAlerts(alerts) { if (!alerts?.length || !window.Notification || Notification.permission !== 'granted') return; const signature = alerts.map(item => `${item.type}:${item.ip_address || ''}:${item.count}`).join('|'); if (signature === lastSecurityAlertSignature) return; lastSecurityAlertSignature = signature; new Notification('Math Agent 安全告警', { body: alerts.map(item => item.message).join('；') }); }
-function ensureAdminPanel() { if ($('adminPanel')) return; const panel = document.createElement('details'); panel.id = 'adminPanel'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>管理权限</summary><div class="template-preview"><input id="adminKeyInput" type="password" placeholder="输入管理员密钥（仅当前会话）" aria-label="管理员密钥"><button type="button" id="saveAdminKey">登录</button><button type="button" id="clearAdminKey">清除</button><output id="adminKeyStatus"></output></div>'; $('graph').appendChild(panel); $('adminKeyInput').value = adminKey; $('saveAdminKey').onclick = async () => { const key = $('adminKeyInput').value.trim(); if (!key) { $('adminKeyStatus').textContent = '请输入密钥'; return; } try { const response = await nativeFetch(`${API}/ai/auth/login`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({key})}); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '登录失败'); adminKey = key; adminToken = data.access_token; sessionStorage.setItem('math-agent-admin-key', adminKey); sessionStorage.setItem('math-agent-admin-token', adminToken); $('adminKeyStatus').textContent = '登录成功，token 有效 1 小时'; } catch (error) { adminToken = ''; sessionStorage.removeItem('math-agent-admin-token'); $('adminKeyStatus').textContent = error.message; } }; $('clearAdminKey').onclick = () => { adminKey = ''; adminToken = ''; sessionStorage.removeItem('math-agent-admin-key'); sessionStorage.removeItem('math-agent-admin-token'); $('adminKeyInput').value = ''; $('adminKeyStatus').textContent = '已清除'; }; }
 const typeColor = { concept: '#55d8ff', theorem: '#ffcb68', property: '#bc8cff', method: '#77f2ad' };
 
 function showMessage(text) { const hints = { timeout: '模型响应超时，请稍后重新提交。', rate_limit: '请求较频繁，请等待片刻后重试。', network: '请检查网络或后端服务是否在线。', server_error: '模型服务暂时异常，后台会继续重试。', invalid_response: '模型返回格式异常，请重新生成。' }; const inferred = text.includes('超时') ? 'timeout' : text.includes('频繁') || text.includes('限流') ? 'rate_limit' : text.includes('连接') || text.includes('网络') ? 'network' : text.includes('格式') ? 'invalid_response' : /失败|错误|异常/.test(text) ? lastAiErrorCode : ''; const hint = Object.prototype.hasOwnProperty.call(hints, inferred) ? ` ${hints[inferred]}` : ''; $('message').textContent = `${text}${hint}`; $('message').classList.remove('hidden'); }
@@ -312,36 +310,7 @@ async function loadCandidateStats() {
   }
 }
 
-async function loadRetryJobs() { let panel = $('retryJobs'); if (!panel) { panel = document.createElement('details'); panel.id = 'retryJobs'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>后台重试任务</summary><div class="retry-list"></div>'; $('graph').appendChild(panel); } try { const response = await fetch(`${API}/ai/retry-queue?limit=12`); const data = await response.json(); if (!response.ok) throw new Error(); const names = { queued: '排队中', running: '执行中', retrying: '重试中', succeeded: '已成功', failed: '失败', cancelled: '已取消' }; panel.querySelector('.retry-list').innerHTML = (data.items || []).map(job => `<div class="retry-item"><span>${escapeHtml(job.question)}</span><b class="retry-status retry-${escapeHtml(job.status)}">${names[job.status] || job.status}</b><small>${job.attempts}/${job.max_attempts}</small>${job.status === 'failed' ? `<button type="button" data-retry-id="${escapeHtml(job.id)}">重新触发</button>` : ''}${['queued', 'running', 'retrying'].includes(job.status) ? `<button type="button" data-cancel-id="${escapeHtml(job.id)}">取消</button>` : ''}</div>`).join('') || '<span class="muted">暂无任务</span>'; panel.querySelectorAll('[data-retry-id]').forEach(button => button.addEventListener('click', () => retryJob(button.dataset.retryId))); panel.querySelectorAll('[data-cancel-id]').forEach(button => button.addEventListener('click', () => cancelRetryJob(button.dataset.cancelId))); } catch (error) { panel.querySelector('.retry-list').innerHTML = '<span class="muted">任务列表暂不可用</span>'; } }
-async function loadCacheStatus() { let panel = $('cacheStatus'); if (!panel) { panel = document.createElement('details'); panel.id = 'cacheStatus'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>答案缓存</summary><div class="cache-info"></div>'; $('graph').appendChild(panel); } try { const response = await fetch(`${API}/ai/cache`); const data = await response.json(); if (!response.ok) throw new Error(); panel.querySelector('.cache-info').innerHTML = `<span>${data.entries} 条缓存 · 命中率 ${data.hit_rate == null ? '—' : `${Math.round(data.hit_rate * 100)}%`}</span><button type="button" id="clearAnswerCache">清空答案缓存</button>`; $('clearAnswerCache').onclick = async () => { await fetch(`${API}/ai/cache`, { method: 'DELETE' }); showMessage('答案缓存已清空。'); loadCacheStatus(); }; } catch (error) { panel.querySelector('.cache-info').textContent = '缓存状态暂不可用'; } }
-async function loadHealthMetrics() { let panel = $('healthMetrics'); if (!panel) { panel = document.createElement('details'); panel.id = 'healthMetrics'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>AI 性能监控</summary><div class="health-info"></div>'; $('graph').appendChild(panel); } try { const response = await fetch(`${API}/ai/health`); const data = await response.json(); if (!response.ok) throw new Error(); const queue = Object.entries(data.retry_queue || {}).map(([status, count]) => `${status} ${count}`).join(' · ') || '无任务'; const duration = data.average_duration_seconds, firstToken = data.average_first_token_seconds; const providers = data.providers || {}; const labels = { primary: '主模型', backup: '备用模型' }; const states = { healthy: '正常', degraded: '异常', unknown: '未使用' }; const providerText = ['primary', 'backup'].map(name => { const item = providers[name] || {}; const state = states[item.state] || item.state || '未知'; const detail = item.last_error ? `：${escapeHtml(String(item.last_error).slice(0, 100))}` : ''; return `<span class="provider-status provider-${escapeHtml(item.state || 'unknown')}">${labels[name]} ${state}（成功 ${item.successes || 0} / 失败 ${item.failures || 0}）${detail}</span>`; }).join(''); const config = data.primary_model_configured ? `模型 ${escapeHtml(data.primary_model || '未知')}` : '<b class="health-warning">主模型密钥未配置</b>'; const circuitState = data.model_circuit?.state || '未知'; const circuitLabel = { open: '熔断中', half_open: '恢复探测中', closed: '正常' }[circuitState] || circuitState; const warning = duration > 20 || firstToken > 3 ? '<em class="health-warning">⚠ 检测到慢请求</em>' : ''; panel.querySelector('.health-info').innerHTML = `<div>成功率 ${data.success_rate == null ? '—' : `${Math.round(data.success_rate * 100)}%`} · 平均响应 ${duration == null ? '—' : `${duration}s`} · 首 token ${firstToken == null ? '—' : `${firstToken}s`} · 慢请求 ${data.slow_requests || 0} · 队列 ${escapeHtml(queue)}</div><div class="provider-status-list">${providerText}</div><div class="provider-config">${config} · ${escapeHtml(circuitLabel)}${warning ? ` · ${warning}` : ''}</div>`; } catch (error) { panel.querySelector('.health-info').textContent = '性能指标暂不可用'; } }
-async function loadTaskHistory() { let panel = $('taskHistory'); if (!panel) { panel = document.createElement('details'); panel.id = 'taskHistory'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>最近问答任务</summary><div class="task-list"></div>'; $('graph').appendChild(panel); } try { const response = await fetch(`${API}/ai/tasks?limit=10`); const data = await response.json(); if (!response.ok) throw new Error(); const names = { queued: '准备中', retrieving: '检索中', generating: '生成中', degraded: '降级中', succeeded: '已完成', failed: '失败', cancelled: '已取消' }; panel.querySelector('.task-list').innerHTML = (data.items || []).map(item => `<div class="task-item"><span><b>${escapeHtml((item.question || '').slice(0, 48))}</b><small>${escapeHtml(names[item.status] || item.status)} · ${escapeHtml(item.stage || '')}</small></span><button type="button" data-task-id="${escapeHtml(item.request_id)}">查看</button></div>`).join('') || '<span class="muted">暂无任务记录</span>'; panel.querySelectorAll('[data-task-id]').forEach(button => button.onclick = () => restoreTask(button.dataset.taskId)); } catch (error) { panel.querySelector('.task-list').textContent = '任务历史暂不可用'; } }
-async function restoreTask(requestId) { try { const response = await fetch(`${API}/ai/tasks/${encodeURIComponent(requestId)}`); const task = await response.json(); if (!response.ok) throw new Error(task.detail || '任务读取失败'); if (!task.result?.answer) { $('answerStatus').textContent = task.stage || task.status; showMessage(`任务当前状态：${task.stage || task.status}。结果将在任务完成后可恢复。`); return; } lastAskResult = task.result; renderAnswer(task.result.answer); renderConcepts(task.result.concepts); if (task.result.knowledge_graph) renderGraph(task.result.knowledge_graph); $('answerStatus').textContent = '已从任务历史恢复'; window.MathWorkspace?.setMode('explain'); document.querySelector('#answer')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (error) { showMessage(`任务恢复失败：${error.message}`); } }
-async function lookupRequestTrace() { const input = $('traceRequestId'); const output = $('traceResult'); const requestId = input.value.trim(); if (!requestId) { output.textContent = '请输入 request_id'; return; } output.textContent = '查询中…'; try { const response = await fetch(`${API}/ai/requests/${encodeURIComponent(requestId)}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '查询失败'); output.innerHTML = data.items.map(item => `<div class="trace-row"><b>${escapeHtml(item.status)}</b><span>${item.duration_seconds == null ? '—' : `${item.duration_seconds}s`}</span><span>${escapeHtml(item.error_code || 'success')}</span><small>${escapeHtml(item.created_at || '')}</small></div>`).join(''); } catch (error) { output.textContent = error.message; } }
-async function loadAnswerStats() { let panel = $('answerStats'); if (!panel) { panel = document.createElement('details'); panel.id = 'answerStats'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>答案质量统计</summary><div class="health-info"></div>'; $('graph').appendChild(panel); } try { const data = await (await fetch(`${API}/ai/answers/stats`)).json(); const levels = data.quality_levels || {}; const sources = Object.entries(data.by_source || {}).map(([name, value]) => `${escapeHtml(name)} ${Math.round((value.average_quality || 0) * 100)}%/${value.count}次`).join(' · '); panel.querySelector('.health-info').innerHTML = `回答 ${data.total || 0} · 反馈 ${data.feedback_count || 0} · 平均评分 ${data.average_rating ?? '—'}<br>质量：优 ${levels.good || 0} · 部分 ${levels.partial || 0} · 弱 ${levels.weak || 0}${sources ? `<br>来源：${sources}` : ''}`; } catch (error) { panel.querySelector('.health-info').textContent = '质量统计暂不可用'; } }
-async function loadAnswerHistory() { let panel = $('answerHistory'); if (!panel) { panel = document.createElement('details'); panel.id = 'answerHistory'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>答案历史</summary><div class="answer-history-controls"><select id="answerHistoryLevel"><option value="">全部质量</option><option value="good">优质</option><option value="partial">部分</option><option value="weak">低质量</option></select><input id="answerHistorySource" placeholder="模型来源"><button type="button" id="refreshAnswerHistory">刷新</button><a id="answerHistoryExport" target="_blank">导出 CSV</a></div><div class="template-list" id="answerHistoryList"></div><pre class="answer-history-detail" id="answerHistoryDetail"></pre>'; $('graph').appendChild(panel); $('refreshAnswerHistory').onclick = loadAnswerHistory; $('answerHistoryLevel').onchange = loadAnswerHistory; } try { const query = new URLSearchParams({limit:'12'}); const level = $('answerHistoryLevel').value, source = $('answerHistorySource').value.trim(); if (level) query.set('level', level); if (source) query.set('source', source); $('answerHistoryExport').href = `${API}/ai/answers/export?${query}`; const response = await fetch(`${API}/ai/answers?${query}`); const data = await response.json(); if (!response.ok) throw new Error(); $('answerHistoryList').innerHTML = (data.items || []).map(item => `<button type="button" class="template-item" data-answer-id="${item.id}"><span><b>${escapeHtml(item.question.slice(0, 42))}</b><small>${escapeHtml(item.answer_source)} · 质量 ${Math.round((item.quality_score || 0) * 100)}%</small></span><small>${escapeHtml(item.created_at)}</small></button>`).join('') || '<span class="muted">暂无历史回答</span>'; $('answerHistoryList').querySelectorAll('[data-answer-id]').forEach(button => button.onclick = () => loadAnswerDetail(button.dataset.answerId)); } catch (error) { $('answerHistoryList').textContent = '答案历史暂不可用'; } }
-async function loadAnswerReviews() { let panel = $('answerReviews'); if (!panel) { panel = document.createElement('details'); panel.id = 'answerReviews'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>人工复核队列</summary><div class="template-list"></div>'; $('graph').appendChild(panel); } try { const data = await (await fetch(`${API}/ai/reviews?status=pending&limit=12`)).json(); panel.querySelector('.template-list').innerHTML = (data.items || []).map(item => `<article class="answer-review-item" data-answer-review="${item.id}"><div class="template-item"><span><b>回答 #${item.answer_id}</b><small>${escapeHtml(item.note || '待核对')}</small></span><span class="review-actions"><button type="button" data-review-status="fixed">确认保存</button><button type="button" data-review-status="false_positive">标记误报</button></span></div><div class="answer-review-fields"><label>总体<select data-review-field="correctness"><option value="unverified">未判断</option><option value="correct">正确</option><option value="partially_correct">部分正确</option><option value="incorrect">错误</option></select></label><label>结论<select data-review-field="conclusion"><option value="unverified">未判断</option><option value="correct">正确</option><option value="partially_correct">部分正确</option><option value="incorrect">错误</option></select></label><label>条件<select data-review-field="conditions"><option value="unverified">未判断</option><option value="correct">正确</option><option value="partially_correct">部分正确</option><option value="incorrect">错误</option></select></label><label>推理<select data-review-field="reasoning"><option value="unverified">未判断</option><option value="correct">正确</option><option value="partially_correct">部分正确</option><option value="incorrect">错误</option></select></label><label>引用<select data-review-field="citations"><option value="unverified">未判断</option><option value="correct">正确</option><option value="partially_correct">部分正确</option><option value="incorrect">错误</option></select></label></div><textarea data-review-note placeholder="审核备注：指出错误步骤、缺失条件或引用问题（可选）"></textarea></article>`).join('') || '<span class="muted">暂无待复核答案</span>'; panel.querySelectorAll('[data-review-status]').forEach(button => button.onclick = async () => { const item = button.closest('[data-answer-review]'); const payload = { status: button.dataset.reviewStatus, note: item.querySelector('[data-review-note]').value.trim() || null }; item.querySelectorAll('[data-review-field]').forEach(field => { payload[field.dataset.reviewField] = field.value; }); button.disabled = true; try { const response = await fetch(`${API}/ai/answers/${item.querySelector('b').textContent.replace('回答 #', '')}/review`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)}); const result = await response.json(); if (!response.ok) throw new Error(result.detail || '保存失败'); loadAnswerReviews(); loadAnswerStats(); } catch (error) { button.disabled = false; showMessage(`答案复核失败：${error.message}`); } }); } catch (error) { panel.querySelector('.template-list').textContent = '复核队列暂不可用'; } }
-async function loadSecurityEvents() { let panel = $('securityEvents'); if (!panel) { panel = document.createElement('details'); panel.id = 'securityEvents'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>安全事件</summary><div class="answer-history-controls"><select id="securityEventFilter"><option value="">全部事件</option><option value="login_failed">登录失败</option><option value="login_rate_limited">登录限流</option><option value="admin_denied">权限拒绝</option><option value="login_succeeded">登录成功</option></select><button type="button" id="enableSecurityNotifications">开启桌面通知</button><button type="button" id="refreshSecurityEvents">刷新</button></div><div class="health-info" id="securityAlertStatus"></div><div class="template-list"></div>'; $('graph').appendChild(panel); $('refreshSecurityEvents').onclick = loadSecurityEvents; $('securityEventFilter').onchange = loadSecurityEvents; $('enableSecurityNotifications').onclick = async () => { if (window.Notification) { await Notification.requestPermission(); $('securityAlertStatus').textContent = Notification.permission === 'granted' ? '桌面通知已开启' : '未获得通知权限'; } }; } try { const event = $('securityEventFilter').value; const [data, alerts] = await Promise.all([(await fetch(`${API}/ai/security-events?limit=30`)).json(), (await fetch(`${API}/ai/security-alerts`)).json()]); $('securityAlertStatus').innerHTML = alerts.alert ? `<b class="health-warning">⚠ ${alerts.alerts.map(item => escapeHtml(item.message)).join(' · ')}</b>` : '最近 10 分钟未发现异常'; notifySecurityAlerts(alerts.alerts); const items = (data.items || []).filter(item => !event || item.event === event); panel.querySelector('.template-list').innerHTML = items.map(item => `<div class="template-item"><span><b>${escapeHtml(item.event)}</b><small>${escapeHtml(item.ip_address || 'unknown')} · ${escapeHtml(item.path || '')}</small></span><small>${escapeHtml(item.created_at)}</small></div>`).join('') || '<span class="muted">暂无安全事件</span>'; } catch (error) { panel.querySelector('.template-list').textContent = '安全事件暂不可用'; } }
-async function loadMaintenanceConsole() { let panel = $('maintenanceConsole'); if (!panel) { panel = document.createElement('details'); panel.id = 'maintenanceConsole'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>数据库运维</summary><div class="answer-history-controls"><button type="button" id="runIntegrityCheck">完整性巡检</button><button type="button" id="runRepairPreview">修复预览</button><button type="button" id="createManualBackup">立即备份</button><button type="button" id="listBackups">备份列表</button></div><div class="health-info" id="maintenanceStatus">默认只读，不会修改数据。</div><pre id="maintenanceResult"></pre>'; $('graph').appendChild(panel); $('runIntegrityCheck').onclick = async () => { $('maintenanceStatus').textContent = '巡检中…'; const response = await fetch(`${API}/maintenance/integrity`); const data = await response.json(); $('maintenanceStatus').textContent = response.ok ? (data.healthy ? '数据健康' : '发现异常，请查看修复预览') : '巡检失败'; $('maintenanceResult').textContent = JSON.stringify(data, null, 2); }; $('runRepairPreview').onclick = async () => { $('maintenanceStatus').textContent = '生成修复预览…'; const response = await fetch(`${API}/maintenance/integrity/repair-preview?limit=100`); const data = await response.json(); $('maintenanceStatus').textContent = response.ok ? '预览完成：仍未修改数据' : '预览失败'; $('maintenanceResult').textContent = JSON.stringify(data, null, 2); }; $('createManualBackup').onclick = async () => { $('maintenanceStatus').textContent = '备份中…'; const response = await fetch(`${API}/maintenance/backup`, {method:'POST'}); const data = await response.json(); $('maintenanceStatus').textContent = response.ok ? `备份完成：${data.size_bytes} bytes` : (data.detail || '备份失败'); $('maintenanceResult').textContent = JSON.stringify(data, null, 2); }; $('listBackups').onclick = async () => { const response = await fetch(`${API}/maintenance/backups`); const data = await response.json(); $('maintenanceResult').textContent = JSON.stringify(data, null, 2); }; } }
-async function loadAnswerDetail(answerId) { try { const response = await fetch(`${API}/ai/answers/${encodeURIComponent(answerId)}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '读取失败'); $('answerHistoryDetail').textContent = `${data.question}\n\n${data.answer}\n\n反馈：${(data.feedback || []).map(item => `${item.rating}星 ${item.feedback || ''}`).join('；') || '暂无'}`; typesetMath($('answerHistoryDetail')); } catch (error) { $('answerHistoryDetail').textContent = error.message; } }
 function showFormulaFixes(fixes) { let panel = $('formulaFixes'); if (!fixes || !fixes.length) { if (panel) panel.remove(); return; } if (!panel) { panel = document.createElement('details'); panel.id = 'formulaFixes'; panel.className = 'formula-fixes'; $('answer').prepend(panel); } panel.innerHTML = `<summary>公式已自动修复（${fixes.length} 处）</summary><div>${fixes.map(fix => `<span>${escapeHtml(fix)}</span>`).join('')}</div>`; }
-function ensureTracePanel() { const panel = document.createElement('details'); panel.id = 'tracePanel'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>请求追踪详情</summary><div class="trace-search"><input id="traceRequestId" placeholder="输入 request_id" aria-label="request_id"><button type="button" id="traceLookup">查询</button></div><div id="traceResult" class="trace-result">输入请求 ID 查询链路</div>'; $('graph').appendChild(panel); $('traceLookup').addEventListener('click', lookupRequestTrace); }
-async function loadRequestLogs() { let panel = $('requestLogs'); if (!panel) { panel = document.createElement('details'); panel.id = 'requestLogs'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>最近请求日志</summary><div class="request-log-controls"><select id="requestLogStatus"><option value="">全部状态</option><option value="succeeded">成功</option><option value="failed">失败</option></select><button type="button" id="refreshRequestLogs">刷新</button><a id="exportRequestLogs" target="_blank">导出 CSV</a></div><div id="requestLogList" class="request-log-list"></div>'; $('graph').appendChild(panel); $('refreshRequestLogs').onclick = loadRequestLogs; $('requestLogStatus').onchange = loadRequestLogs; } const status = $('requestLogStatus').value; const query = new URLSearchParams({ limit: '20' }); if (status) query.set('status', status); $('exportRequestLogs').href = `${API}/ai/requests/export?${query}`; try { const response = await fetch(`${API}/ai/requests?${query}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '读取失败'); $('requestLogList').innerHTML = (data.items || []).map(item => `<div class="request-log-row"><span title="${escapeHtml(item.question || '')}">${escapeHtml((item.question || '无问题').slice(0, 32))}</span><b class="retry-status retry-${escapeHtml(item.status)}">${item.status === 'succeeded' ? '成功' : '失败'}</b><small>${item.duration_seconds == null ? '—' : `${item.duration_seconds}s`} · ${escapeHtml(item.created_at || '')}</small></div>`).join('') || '<span class="muted">暂无请求日志</span>'; } catch (error) { $('requestLogList').textContent = `日志暂不可用：${error.message}`; } }
-async function retryJob(jobId) { try { const response = await fetch(`${API}/ai/retry-queue/${encodeURIComponent(jobId)}/retry`, { method: 'POST' }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '重新触发失败'); showMessage(`已重新触发后台任务：${data.id}`); loadRetryJobs(); } catch (error) { showMessage(`重新触发失败：${error.message}`); } }
-async function loadLocalTemplates() { let panel = $('localTemplates'); if (!panel) { panel = document.createElement('details'); panel.id = 'localTemplates'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>本地回答模板</summary><form class="template-form"><input name="template_id" placeholder="模板 ID" required><input name="pattern" placeholder="匹配正则" required><textarea name="answer" placeholder="模板答案" required></textarea><button>新增模板</button></form><div class="template-list"></div>'; $('graph').appendChild(panel); panel.querySelector('form').onsubmit = async event => { event.preventDefault(); const form = event.currentTarget; const data = Object.fromEntries(new FormData(form)); const response = await fetch(`${API}/local-templates`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) }); if (!response.ok) { showMessage('模板新增失败'); return; } form.reset(); showMessage('模板已新增'); loadLocalTemplates(); }; } try { const response = await fetch(`${API}/local-templates`); const data = await response.json(); if (!response.ok) throw new Error(); panel.querySelector('.template-list').innerHTML = (data.items || []).map(item => `<div class="template-item"><div><b>${escapeHtml(item.template_id)}</b><small>${escapeHtml(item.pattern)}</small></div><label><input type="checkbox" data-template-toggle="${escapeHtml(item.template_id)}" ${item.enabled ? 'checked' : ''}>启用</label><button type="button" data-template-delete="${escapeHtml(item.template_id)}">删除</button></div>`).join('') || '<span class="muted">暂无自定义模板</span>'; panel.querySelectorAll('[data-template-toggle]').forEach(input => input.onchange = async () => { await fetch(`${API}/local-templates/${encodeURIComponent(input.dataset.templateToggle)}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({enabled: input.checked}) }); }); panel.querySelectorAll('[data-template-delete]').forEach(button => button.onclick = async () => { if (!confirm('确定删除此模板？')) return; await fetch(`${API}/local-templates/${encodeURIComponent(button.dataset.templateDelete)}`, {method:'DELETE'}); loadLocalTemplates(); }); } catch (error) { panel.querySelector('.template-list').textContent = '模板服务暂不可用'; } }
-function ensureTemplatePreview() { const panel = document.createElement('details'); panel.id = 'templatePreview'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板匹配预览</summary><div class="template-preview"><input id="templatePreviewQuestion" placeholder="输入问题测试已启用模板"><button type="button" id="templatePreviewButton">测试匹配</button><output id="templatePreviewResult"></output></div>'; $('graph').appendChild(panel); $('templatePreviewButton').onclick = async () => { const question = $('templatePreviewQuestion').value.trim(); if (!question) return; const response = await fetch(`${API}/local-templates/preview`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({question})}); const data = await response.json(); $('templatePreviewResult').textContent = data.matched ? `命中 ${data.template_id}：${data.answer}` : '未命中模板'; }; }
-function ensureTemplateHistory() { const panel = document.createElement('details'); panel.id = 'templateHistory'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板历史与回滚</summary><div class="template-preview"><input id="templateHistoryId" placeholder="模板 ID"><button type="button" id="templateHistoryButton">查询历史</button></div><div id="templateHistoryList" class="template-list"></div>'; $('graph').appendChild(panel); $('templateHistoryButton').onclick = async () => { const id = $('templateHistoryId').value.trim(); if (!id) return; const response = await fetch(`${API}/local-templates/${encodeURIComponent(id)}/events`); const data = await response.json(); $('templateHistoryList').innerHTML = (data.events || []).map(event => `<div class="template-item"><span>${escapeHtml(event.action)}<small>${escapeHtml(event.detail || '')}</small></span><small>${escapeHtml(event.created_at)}</small>${event.action === 'updated' || event.action === 'deleted' ? `<button type="button" data-rollback-event="${event.id}">回滚</button>` : ''}</div>`).join('') || '<span class="muted">暂无历史事件</span>'; $('templateHistoryList').querySelectorAll('[data-rollback-event]').forEach(button => button.onclick = async () => { await fetch(`${API}/local-templates/${encodeURIComponent(id)}/rollback/${button.dataset.rollbackEvent}`, {method:'POST'}); showMessage('模板已回滚'); loadLocalTemplates(); }); }; }
-async function loadTemplateStats() { let panel = $('templateStats'); if (!panel) { panel = document.createElement('details'); panel.id = 'templateStats'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板审核统计</summary><div class="health-info"></div>'; $('graph').appendChild(panel); } try { const data = await (await fetch(`${API}/local-templates/stats`)).json(); const counts = data.by_status || {}; panel.querySelector('.health-info').textContent = `总计 ${data.total || 0} · 启用 ${data.enabled || 0} · 待审核 ${counts.pending || 0} · 已通过 ${counts.approved || 0} · 已驳回 ${counts.rejected || 0}`; } catch (error) { panel.querySelector('.health-info').textContent = '统计暂不可用'; } }
-async function loadTemplateUsage() { let panel = $('templateUsage'); if (!panel) { panel = document.createElement('details'); panel.id = 'templateUsage'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板命中率</summary><div class="health-info"></div>'; $('graph').appendChild(panel); } try { const data = await (await fetch(`${API}/local-templates/usage`)).json(); const top = (data.items || []).filter(item => item.hit_count).slice(0, 3).map(item => `${escapeHtml(item.template_id)} ${item.hit_count}次`).join(' · '); panel.querySelector('.health-info').innerHTML = `总命中 ${data.total_hits || 0}${top ? ` · 热门：${top}` : ''}`; } catch (error) { panel.querySelector('.health-info').textContent = '命中统计暂不可用'; } }
-async function loadTemplateRecommendations() { let panel = $('templateRecommendations'); if (!panel) { panel = document.createElement('details'); panel.id = 'templateRecommendations'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板优化建议</summary><div class="health-info"></div>'; $('graph').appendChild(panel); } try { const data = await (await fetch(`${API}/local-templates/recommendations`)).json(); panel.querySelector('.health-info').textContent = data.total ? data.items.map(item => `${item.template_id}：${item.reason}`).join(' · ') : '暂无优化建议'; } catch (error) { panel.querySelector('.health-info').textContent = '建议暂不可用'; } }
-async function loadSampleStats() { let panel = $('sampleStats'); if (!panel) { panel = document.createElement('details'); panel.id = 'sampleStats'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>匿名问题样本</summary><div class="health-info"></div>'; $('graph').appendChild(panel); } try { const data = await (await fetch(`${API}/local-templates/samples/stats`)).json(); panel.querySelector('.health-info').textContent = `样本 ${data.total || 0} · 已命中模板 ${data.matched || 0}`; } catch (error) { panel.querySelector('.health-info').textContent = '样本统计暂不可用'; } }
-async function loadSampleRecommendations() { let panel = $('sampleRecommendations'); if (!panel) { panel = document.createElement('details'); panel.id = 'sampleRecommendations'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>样本补充建议</summary><div class="health-info"></div>'; $('graph').appendChild(panel); } try { const data = await (await fetch(`${API}/local-templates/samples/recommendations`)).json(); panel.querySelector('.health-info').textContent = `${data.recommendation} 未命中 ${data.unmatched} 条`; } catch (error) { panel.querySelector('.health-info').textContent = '样本建议暂不可用'; } }
-async function loadTemplateAuditLog() { let panel = $('templateAuditLog'); if (!panel) { panel = document.createElement('details'); panel.id = 'templateAuditLog'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板操作审计</summary><div class="template-list"></div>'; $('graph').appendChild(panel); } try { const data = await (await fetch(`${API}/local-templates/audit-log`)).json(); panel.querySelector('.template-list').innerHTML = (data.items || []).map(item => `<div class="template-item"><span>${escapeHtml(item.action)}<small>${escapeHtml(item.detail || '')}</small></span><small>${escapeHtml(item.created_at)}</small></div>`).join('') || '<span class="muted">暂无操作记录</span>'; } catch (error) { panel.querySelector('.template-list').textContent = '审计日志暂不可用'; } }
-function ensureAuditExport() { const panel = document.createElement('details'); panel.id = 'auditExport'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>审计日志导出</summary><div class="template-preview"><select id="auditAction"><option value="">全部操作</option><option value="export">导出</option><option value="import">导入</option><option value="template_reviewed">审核</option><option value="sample_cleanup">样本清理</option></select><a id="auditExportLink" target="_blank">下载 CSV</a></div>'; $('graph').appendChild(panel); $('auditAction').onchange = () => $('auditExportLink').href = `${API}/local-templates/audit-log/export${$('auditAction').value ? `?action=${encodeURIComponent($('auditAction').value)}` : ''}`; $('auditAction').onchange(); }
-async function ensureTemplateAB() { const panel = document.createElement('details'); panel.id = 'templateAB'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板 A/B 测试</summary><div class="template-preview"><select id="templateABOne"></select><select id="templateABTwo"></select><textarea id="templateABQuestions" placeholder="每行一个问题样本"></textarea><button type="button" id="templateABRun">开始测试</button><output id="templateABResult"></output></div>'; $('graph').appendChild(panel); try { const data = await (await fetch(`${API}/local-templates?enabled=true`)).json(); const items = (data.items || []).filter(item => item.review_status === 'approved'); const options = items.map(item => `<option value="${escapeHtml(item.template_id)}">${escapeHtml(item.template_id)}</option>`).join(''); $('templateABOne').innerHTML = options; $('templateABTwo').innerHTML = options; } catch (error) { $('templateABResult').textContent = '模板读取失败'; } $('templateABRun').onclick = async () => { const questions = $('templateABQuestions').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean); const ids = [$('templateABOne').value, $('templateABTwo').value]; if (ids[0] === ids[1] || !questions.length) { $('templateABResult').textContent = '请选择两个不同模板并输入问题样本'; return; } const response = await fetch(`${API}/local-templates/ab-test`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({template_ids:ids, questions})}); const data = await response.json(); $('templateABResult').textContent = response.ok ? `${data.results.map(item => `${item.template_id}：${Math.round(item.hit_rate * 100)}%`).join(' · ')} · 胜出：${data.winner}` : (data.detail || '测试失败'); }; }
-function ensureTemplateBackup() { const panel = document.createElement('details'); panel.id = 'templateBackup'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板备份与迁移</summary><div class="template-preview"><button type="button" id="templateExport">导出 JSON</button><input id="templateImportJson" placeholder="粘贴导出的 JSON"><button type="button" id="templateImport">导入</button><output id="templateBackupResult"></output></div>'; $('graph').appendChild(panel); $('templateExport').onclick = async () => { const response = await fetch(`${API}/local-templates/export`); const blob = new Blob([JSON.stringify(await response.json(), null, 2)], {type:'application/json'}); const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = 'math-agent-templates.json'; link.click(); URL.revokeObjectURL(link.href); }; $('templateImport').onclick = async () => { try { const data = JSON.parse($('templateImportJson').value); const response = await fetch(`${API}/local-templates/import`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)}); const result = await response.json(); if (!response.ok) throw new Error(result.detail || '导入失败'); $('templateBackupResult').textContent = `已导入 ${result.total} 条`; loadLocalTemplates(); } catch (error) { $('templateBackupResult').textContent = error.message; } }; }
-async function loadTemplateReview() { let panel = $('templateReview'); if (!panel) { panel = document.createElement('details'); panel.id = 'templateReview'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>模板审核</summary><div class="template-preview"><select id="templateReviewStatus"><option value="pending">待审核</option><option value="approved">已通过</option><option value="rejected">已驳回</option></select><button type="button" id="templateReviewRefresh">刷新</button></div><div id="templateReviewList" class="template-list"></div>'; $('graph').appendChild(panel); $('templateReviewRefresh').onclick = loadTemplateReview; $('templateReviewStatus').onchange = loadTemplateReview; } const status = $('templateReviewStatus').value; try { const data = await (await fetch(`${API}/local-templates?enabled=true`)).json(); const items = (data.items || []).filter(item => item.review_status === status); $('templateReviewList').innerHTML = items.map(item => `<div class="template-item"><span><b>${escapeHtml(item.template_id)}</b><small>${escapeHtml(item.pattern)}</small></span><span class="template-review-status">${status === 'pending' ? '待审核' : status === 'approved' ? '已通过' : '已驳回'}</span><span>${['approved','rejected','pending'].map(next => `<button type="button" data-review="${next}" data-template-id="${escapeHtml(item.template_id)}">${next === 'approved' ? '通过' : next === 'rejected' ? '驳回' : '重置'}</button>`).join('')}</span></div>`).join('') || '<span class="muted">暂无模板</span>'; $('templateReviewList').querySelectorAll('[data-review]').forEach(button => button.onclick = async () => { await fetch(`${API}/local-templates/${encodeURIComponent(button.dataset.templateId)}/review?status=${button.dataset.review}`, {method:'POST'}); loadTemplateReview(); loadLocalTemplates(); }); } catch (error) { $('templateReviewList').textContent = '审核服务暂不可用'; } }
-async function cancelRetryJob(jobId) { try { const response = await fetch(`${API}/ai/retry-queue/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '取消失败'); showMessage('后台重试任务已取消。'); loadRetryJobs(); } catch (error) { showMessage(`取消失败：${error.message}`); } }
 
 function ensureBatchAuditButton() {
   if ($('batchValidateCandidates')) return;
@@ -446,393 +415,10 @@ function conversationMatches(conceptName) {
   return [...document.querySelectorAll('#chatTimeline .chat-message')].filter(message => (message.querySelector('.chat-bubble')?.textContent || '').toLocaleLowerCase().includes(needle));
 }
 
-async function loadRetryAlerts() { let panel = $('retryAlerts'); if (!panel) { panel = document.createElement('details'); panel.id = 'retryAlerts'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>重试失败告警</summary><div class="retry-alert-info"></div>'; $('graph').appendChild(panel); } try { const response = await fetch(`${API}/ai/retry-alerts?window_minutes=60`); const data = await response.json(); if (!response.ok) throw new Error(); panel.querySelector('.retry-alert-info').innerHTML = data.alert ? `<b class="health-warning">⚠ 最近 1 小时有 ${data.failed_count} 个任务最终失败</b>${(data.items || []).slice(0, 3).map(item => `<div class="retry-alert-item"><span>${escapeHtml(item.question)}</span><small>${escapeHtml(item.error || '未知错误')}</small></div>`).join('')}` : '<span class="muted">最近 1 小时没有最终失败任务</span>'; } catch (error) { panel.querySelector('.retry-alert-info').textContent = '重试告警暂不可用'; } }
-async function loadOperationsDashboard() { let panel = $('operationsDashboard'); if (!panel) { panel = document.createElement('details'); panel.id = 'operationsDashboard'; panel.className = 'retry-jobs'; panel.innerHTML = '<summary>运营健康总览</summary><div class="ops-dashboard-info"></div>'; $('graph').appendChild(panel); } try { const response = await fetch(`${API}/ai/ops-dashboard?window_minutes=60`); const data = await response.json(); if (!response.ok) throw new Error(); const sources = Object.entries(data.by_source || {}).map(([name, value]) => `${escapeHtml(name)} ${Math.round((value.average_quality || 0) * 100)}%/${value.count}次`).join(' · ') || '暂无回答'; const providers = Object.entries(data.provider_failure_rates || {}).map(([name, value]) => `${escapeHtml(name)} ${value.failure_rate == null ? '—' : `${Math.round(value.failure_rate * 100)}%`}`).join(' · '); panel.querySelector('.ops-dashboard-info').innerHTML = `<b class="ops-${escapeHtml(data.health || 'healthy')}">${data.health === 'degraded' ? '需要关注' : '运行正常'}</b><div>回答 ${data.answer_count || 0} · 平均质量 ${data.average_quality == null ? '—' : `${Math.round(data.average_quality * 100)}%`} · 平均耗时 ${data.average_duration_seconds == null ? '—' : `${data.average_duration_seconds}s`} · 失败重试 ${data.failed_retry_jobs || 0}</div><div>来源：${sources}</div><div>供应商失败率：${providers || '暂无调用'}</div>`; } catch (error) { panel.querySelector('.ops-dashboard-info').textContent = '运营统计暂不可用'; } }
-const graphInspectorState = {
-  history: [],
-  cursor: -1,
-  tab: 'overview',
-  pinned: null,
-  trigger: null,
-};
-
-const GRAPH_RELATION_LABELS = {
-  prerequisite: '前置知识',
-  supports: '支撑理解',
-  defines: '定义',
-  property_of: '性质',
-  uses: '使用',
-  equivalent_to: '等价',
-  generalizes: '推广',
-  specializes: '特化',
-  related: '相关',
-};
-
-function closeGraphConceptCard(restoreFocus = false) {
-  const card = $('graphConceptCard');
-  if (!card) return;
-  card.classList.add('hidden');
-  document.getElementById('graphExplorer')?.classList.remove('has-inspector');
-  window.MathGraphRenderer?.clearSelection?.();
-  if (restoreFocus && graphInspectorState.trigger?.isConnected) {
-    graphInspectorState.trigger.focus({ preventScroll: true });
-  }
-}
-
-function _lookupGraphConcept(id) {
-  const found = (activeGraphContext.nodes || []).find(n => String(n.id) === String(id));
-  if (found) return found;
-  return null;
-}
-
-function _safeFillQuestion(promptText) {
-  const input = $('question');
-  if (!input) return;
-  if (input.value.trim() && !window.confirm('输入框已有草稿，是否替换为新的提问内容？（也可取消后使用“＋ 加入对话上下文”）')) {
-    return;
-  }
-  MathWorkspace.setMode('explain');
-  MathWorkspace.showView('ask');
-  input.value = promptText;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  input.focus();
-}
-
-async function openGraphConceptCard(concept, options = {}) {
-  const card = $('graphConceptCard');
-  if (!card || !concept) return;
-  if (!options.fromHistory) {
-    const isSameCurrent = graphInspectorState.history[graphInspectorState.cursor]?.id === Number(concept.id);
-    if (!isSameCurrent) {
-      graphInspectorState.history = graphInspectorState.history.slice(0, graphInspectorState.cursor + 1);
-      graphInspectorState.history.push({ id: Number(concept.id), name: concept.name, type: concept.type, field: concept.field, description: concept.description });
-      if (graphInspectorState.history.length > 16) graphInspectorState.history.shift();
-      graphInspectorState.cursor = graphInspectorState.history.length - 1;
-    }
-    if (card.classList.contains('hidden')) graphInspectorState.trigger = document.activeElement;
-  }
-  if (options.tab) graphInspectorState.tab = options.tab;
-
-  card.classList.remove('hidden');
-  card.classList.add('is-docked');
-  card.setAttribute('role', 'complementary');
-  card.setAttribute('aria-label', `${concept.name} 知识点检查器`);
-  card.style.left = '';
-  card.style.top = '';
-  card.style.right = '';
-  card.dataset.conceptId = String(concept.id);
-  const explorer = document.getElementById('graphExplorer');
-  if (explorer?.open) explorer.classList.add('has-inspector');
-  window.MathGraphRenderer?.selectNode?.(concept.id);
-
-  const canBack = graphInspectorState.cursor > 0;
-  const canForward = graphInspectorState.cursor < graphInspectorState.history.length - 1;
-  const trailHtml = graphInspectorState.history.slice(Math.max(0, graphInspectorState.cursor - 2), graphInspectorState.cursor + 1)
-    .map((step, idx, arr) => `<button type="button" class="gc-crumb${idx === arr.length - 1 ? ' is-current' : ''}" data-gc-jump="${step.id}">${escapeHtml(step.name)}</button>`)
-    .join('<span aria-hidden="true">›</span>');
-  const isPinned = graphInspectorState.pinned && Number(graphInspectorState.pinned.id) === Number(concept.id);
-  const showCompare = graphInspectorState.pinned && Number(graphInspectorState.pinned.id) !== Number(concept.id);
-  const compareHtml = showCompare
-    ? `<section id="graphCompareSlot" class="gc-compare"><div class="gc-compare-head"><small>对比基准 · ${escapeHtml(graphInspectorState.pinned.field || '数学')}</small><button type="button" data-gc-unpin>取消对比</button></div><b>${escapeHtml(graphInspectorState.pinned.name)}</b><p>${escapeHtml(graphInspectorState.pinned.description || '暂无说明')}</p></section>`
-    : '';
-
-  const nodeEvidence = activeGraphEvidence.filter(item => item.subject_type === 'node' && String(item.subject_key) === String(concept.id));
-  const sourceMessages = conversationMatches(concept.name);
-  const tabs = [
-    ['overview', '概览'],
-    ['sources', `出处${nodeEvidence.length ? ` (${nodeEvidence.length})` : ''}`],
-    ['path', '路径与练习'],
-    ['edit', '关系编辑'],
-  ];
-
-  card.innerHTML = `
-    <div class="graph-card-head gc-head">
-      <div class="gc-head-main">
-        <span class="graph-card-tag">${escapeHtml(concept.type || 'concept').toUpperCase()} · ${escapeHtml(concept.field || '数学知识')}</span>
-        <h4 id="graphCardTitle">${escapeHtml(concept.name)}</h4>
-      </div>
-      <div class="gc-head-actions">
-        <button type="button" class="gc-icon-btn${isPinned ? ' is-active' : ''}" data-gc-pin aria-pressed="${isPinned}" title="${isPinned ? '取消固定对比' : '固定此概念以便对比另一个概念'}">${isPinned ? '已固定' : '对比'}</button>
-        <button class="graph-card-close" type="button" aria-label="关闭概念卡片">×</button>
-      </div>
-    </div>
-    <div class="gc-nav-bar">
-      <div class="gc-nav-arrows">
-        <button type="button" data-gc-back ${canBack ? '' : 'disabled'} aria-label="返回上一个概念">←</button>
-        <button type="button" data-gc-fwd ${canForward ? '' : 'disabled'} aria-label="前进到下一个概念">→</button>
-      </div>
-      <div class="gc-crumbs">${trailHtml}</div>
-    </div>
-    ${compareHtml}
-    <div class="gc-tabs" role="tablist" aria-label="概念详情分页">
-      ${tabs.map(([id, label]) => `<button type="button" role="tab" data-gc-tab="${id}" aria-selected="${graphInspectorState.tab === id}">${label}</button>`).join('')}
-    </div>
-    <div class="gc-body" id="gcBody"><p class="muted">正在载入知识点详情…</p></div>
-  `;
-
-  card.setAttribute('aria-labelledby', 'graphCardTitle');
-  card.querySelector('.graph-card-close').onclick = () => closeGraphConceptCard(true);
-  card.onkeydown = (event) => { if (event.key === 'Escape') { event.preventDefault(); closeGraphConceptCard(true); } };
-  card.querySelector('[data-gc-back]').onclick = () => {
-    if (graphInspectorState.cursor <= 0) return;
-    graphInspectorState.cursor -= 1;
-    openGraphConceptCard(graphInspectorState.history[graphInspectorState.cursor], { fromHistory: true });
-  };
-  card.querySelector('[data-gc-fwd]').onclick = () => {
-    if (graphInspectorState.cursor >= graphInspectorState.history.length - 1) return;
-    graphInspectorState.cursor += 1;
-    openGraphConceptCard(graphInspectorState.history[graphInspectorState.cursor], { fromHistory: true });
-  };
-  card.querySelector('[data-gc-pin]').onclick = () => {
-    graphInspectorState.pinned = isPinned ? null : { id: concept.id, name: concept.name, field: concept.field, type: concept.type, description: concept.description };
-    openGraphConceptCard(concept, { fromHistory: true });
-  };
-  card.querySelector('[data-gc-unpin]')?.addEventListener('click', () => {
-    graphInspectorState.pinned = null;
-    openGraphConceptCard(concept, { fromHistory: true });
-  });
-  card.querySelectorAll('[data-gc-jump]').forEach(btn => btn.onclick = () => {
-    const id = Number(btn.dataset.gcJump);
-    const idx = graphInspectorState.history.findIndex(item => item.id === id);
-    if (idx >= 0) {
-      graphInspectorState.cursor = idx;
-      openGraphConceptCard(graphInspectorState.history[idx], { fromHistory: true });
-    }
-  });
-
-  let fetchedData = null;
-  const renderTabBody = () => {
-    const body = card.querySelector('#gcBody');
-    if (!body || !fetchedData) return;
-    const { relations, path, progressMap, conceptSources, pathOk } = fetchedData;
-    const currentProgress = progressMap.get(String(concept.id));
-    const statusLabel = { stable: '稳定掌握', independent_complete: '独立完成 · 待重测', hinted_complete: '提示后完成', needs_review: '需要复习', unverified: '尚无审核证据' };
-    const masteryText = currentProgress?.status === 'completed' ? '已有审核完成证据' : currentProgress?.status === 'learning' ? '学习中 · 持续练习' : '尚无审核证据';
-    const masteryCls = currentProgress?.status === 'completed' ? 'is-tool' : currentProgress?.status === 'learning' ? 'is-wait' : 'is-fallback';
-
-    const makeChipGroup = (title, items) => items.length
-      ? `<div class="gc-chip-group"><b>${title}</b><div class="gc-chips">${items.map(item => `<button type="button" class="gc-link-chip" data-gc-open-id="${item.id}">${escapeHtml(item.name)}<small>${escapeHtml(GRAPH_RELATION_LABELS[item.relation] || item.relation || '相关')}</small></button>`).join('')}</div></div>`
-      : '';
-
-    const tab = graphInspectorState.tab;
-    if (tab === 'overview') {
-      const desc = fetchedData.fullConcept?.description || concept.description || '该知识点暂无说明。';
-      body.innerHTML = `
-        <div class="gc-mastery-row">
-          <span class="source-badge ${masteryCls}">${masteryText}</span>
-          <small class="muted">掌握状态仅由审核后作答更新</small>
-        </div>
-        <p class="gc-description">${escapeHtml(desc)}</p>
-        <div class="gc-cta-row">
-          <button type="button" class="tb-primary-btn" data-gc-pin-context>＋ 加入对话上下文</button>
-          <button type="button" data-gc-new-ask>提问此概念</button>
-        </div>
-        <div class="gc-neighbors">
-          ${makeChipGroup('前置知识', relations.prerequisites || [])}
-          ${makeChipGroup('后续延伸', relations.next_concepts || [])}
-          ${makeChipGroup('支撑与关联', relations.related || [])}
-          ${!(relations.prerequisites?.length || relations.next_concepts?.length || relations.related?.length) ? '<p class="muted">暂无已保存的直接关联概念。</p>' : ''}
-        </div>
-      `;
-      body.querySelector('[data-gc-pin-context]').onclick = () => {
-        window.MathContextPin?.addConcept({ id: concept.id, name: concept.name, type: concept.type, field: concept.field });
-      };
-      body.querySelector('[data-gc-new-ask]').onclick = () => {
-        _safeFillQuestion(`请严谨讲解“${concept.name}”的定义、适用条件、几何/直观理解和一个典型例子。`);
-      };
-    } else if (tab === 'sources') {
-      const evidenceHtml = nodeEvidence.length
-        ? nodeEvidence.map(item => `<blockquote><small>${item.context ? `教材 PDF ${escapeHtml(String(item.context.reading_context.start))}–${escapeHtml(String(item.context.reading_context.end))} 页 · ${item.source_kind === 'textbook_verified' ? '人工对照原页' : `伴读消息 ${escapeHtml(String(item.context.course_message_id))}`}` : `消息 ${escapeHtml(String(item.source_message_id || ''))}`} · ${escapeHtml(item.review_status || '未审核')}</small><p>${escapeHtml(item.excerpt || '')}</p>${item.context ? `<button type="button" data-course-source="${item.id}">回到教材与讨论 ↗</button>` : ''}</blockquote>`).join('')
-        : `<p class="muted">${sourceMessages.length ? `当前对话中提及 ${sourceMessages.length} 次（点击下方“定位消息”查看）。` : '暂无已保存的对话或图谱证据。'}</p>${sourceMessages.length ? '<button type="button" data-gc-locate-msg>高亮当前对话提及 ↗</button>' : ''}`;
-      const textbookHtml = conceptSources.length
-        ? conceptSources.map(src => `<article class="gc-source-card"><div class="gc-source-head"><b>${escapeHtml(src.document_title)} · PDF p${Number(src.page_start || 1)}</b><span class="source-badge ${src.review_status === 'approved' ? 'is-tool' : 'is-fallback'}">${src.review_status === 'approved' ? '已审核' : '待校对'}</span></div><p>${escapeHtml((src.content || '').slice(0, 220))}${(src.content || '').length > 220 ? '…' : ''}</p><div class="gc-source-actions"><button type="button" data-gc-pin-chunk="${src.chunk_id}">＋ 钉选此段</button><button type="button" data-gc-open-pdf="${src.document_id}:${src.page_start || 1}">打开原页 ↗</button></div></article>`).join('')
-        : '<p class="muted">暂无直接绑定的教材片段，可在“教材资料”校对或“＋ 钉选”中关联。</p>';
-      body.innerHTML = `<div class="gc-section"><h5>对话与图谱证据</h5>${evidenceHtml}</div><div class="gc-section"><h5>关联教材片段</h5>${textbookHtml}</div>`;
-      body.querySelectorAll('[data-course-source]').forEach(button => button.onclick = () => {
-        const origin = nodeEvidence.find(e => String(e.id) === button.dataset.courseSource)?.context;
-        if (origin) { closeGraphConceptCard(false); MathWorkspace.showView('course-reader'); window.MathCourseReader.openSource(origin.reading_context.document_id, origin.reading_context.start, origin.course_conversation_id); }
-      });
-      body.querySelector('[data-gc-locate-msg]')?.addEventListener('click', () => {
-        MathWorkspace.showView('ask');
-        highlightConceptInConversation(concept.name);
-      });
-      body.querySelectorAll('[data-gc-pin-chunk]').forEach(btn => btn.onclick = () => {
-        const src = conceptSources.find(s => String(s.chunk_id) === btn.dataset.gcPinChunk);
-        if (src) window.MathContextPin?.addChunk(src);
-      });
-      body.querySelectorAll('[data-gc-open-pdf]').forEach(btn => btn.onclick = () => {
-        const [docId, page] = btn.dataset.gcOpenPdf.split(':').map(Number);
-        closeGraphConceptCard(false);
-        MathWorkspace.showView('course-reader');
-        window.MathCourseReader?.openSource(docId, page);
-      });
-    } else if (tab === 'path') {
-      const stepsHtml = pathOk ? (path.steps || []).map((item, index) => `
-        <article class="path-study-step${item.id === path.recommended_concept_id ? ' recommended' : ''}">
-          <div><b>${index + 1}. ${escapeHtml(item.name)}</b><small>${statusLabel[item.current_state] || '尚无审核证据'}${item.id === path.recommended_concept_id ? ' · 建议优先' : ''}</small></div>
-          <p>${escapeHtml(item.reason)}</p>
-          <div class="gc-step-actions">
-            <button type="button" data-gc-open-id="${item.id}">查看概念</button>
-            <button type="button" data-path-pin="${item.id}">＋ 加入上下文</button>
-            <button type="button" data-path-study="${item.id}">提问 ↗</button>
-            ${(item.problems || []).map(p => `<button type="button" data-path-practice="${p.id}">练习：${escapeHtml(p.title)} ↗</button>`).join('')}
-          </div>
-        </article>`).join('') : '<p class="muted">暂时无法生成学习路径。</p>';
-      body.innerHTML = `
-        <div class="gc-cta-row">
-          <button type="button" data-concept-workbench>学习工作台 ↗</button>
-          <button type="button" data-concept-exercises>生成辅助习题 ↗</button>
-        </div>
-        <div class="path-step-list">${stepsHtml}</div>
-        ${path?.cycle_detected ? '<small class="muted">检测到前置关系存在循环，已终止重复遍历；建议在“关系编辑”中复核。</small>' : ''}
-      `;
-      body.querySelector('[data-concept-workbench]').onclick = () => window.MathConceptWorkbench?.open(concept);
-      body.querySelector('[data-concept-exercises]').onclick = () => window.MathConceptExercises?.open(concept);
-      body.querySelectorAll('[data-path-pin]').forEach(btn => btn.onclick = () => {
-        const item = path.steps.find(x => String(x.id) === btn.dataset.pathPin);
-        if (item) window.MathContextPin?.addConcept(item);
-      });
-      body.querySelectorAll('[data-path-study]').forEach(btn => btn.onclick = () => {
-        const item = path.steps.find(x => String(x.id) === btn.dataset.pathStudy);
-        if (item) _safeFillQuestion(`请讲解“${item.name}”的定义、适用条件和一个例子，说明它对学习“${path.concept.name}”的作用。`);
-      });
-      body.querySelectorAll('[data-path-practice]').forEach(btn => btn.onclick = async () => {
-        closeGraphConceptCard(false);
-        MathWorkspace.showView('practice');
-        await loadPracticeProblems();
-        $('practiceProblem').value = btn.dataset.pathPractice;
-        await loadPracticeProblem();
-        $('practiceStatus').textContent = `依据“${path.concept.name}”的学习路径推荐，可直接作答或查看提示。`;
-      });
-    } else if (tab === 'edit') {
-      const allRels = [
-        ...(relations.prerequisites || []).map(r => ({ ...r, roleHint: '前置' })),
-        ...(relations.next_concepts || []).map(r => ({ ...r, roleHint: '后续' })),
-        ...(relations.related || []).map(r => ({ ...r, roleHint: '关联' })),
-      ];
-      const uniq = [];
-      const seen = new Set();
-      for (const r of allRels) {
-        const key = r.relation_id || `${r.id}:${r.relation}:${r.direction}`;
-        if (!seen.has(key)) { seen.add(key); uniq.push(r); }
-      }
-      body.innerHTML = uniq.length
-        ? `<p class="muted gc-edit-hint">可直接修正关系类型、反转箭头方向或删除无依据关系，保存后立即写入数据库。</p>${uniq.map(rel => `
-          <div class="gc-rel-row" data-rel-id="${rel.relation_id || ''}">
-            <div class="gc-rel-meta">
-              <b>${rel.direction === 'in' ? `${escapeHtml(rel.name)} → ${escapeHtml(concept.name)}` : `${escapeHtml(concept.name)} → ${escapeHtml(rel.name)}`}</b>
-              <small>${rel.roleHint}${rel.relation_id ? ` · #${rel.relation_id}` : ''}</small>
-            </div>
-            <div class="gc-rel-controls">
-              <select data-rel-type aria-label="关系类型">
-                ${Object.entries(GRAPH_RELATION_LABELS).map(([k, v]) => `<option value="${k}"${rel.relation === k ? ' selected' : ''}>${v}</option>`).join('')}
-              </select>
-              <button type="button" data-rel-save ${rel.relation_id ? '' : 'disabled'}>保存</button>
-              <button type="button" data-rel-flip ${rel.relation_id ? '' : 'disabled'} title="反转关系方向">⇄</button>
-              <button type="button" data-rel-del class="gc-danger-btn" ${rel.relation_id ? '' : 'disabled'}>删除</button>
-            </div>
-          </div>`).join('')}`
-        : '<p class="muted">当前知识点还没有已保存的关系记录。</p>';
-      body.querySelectorAll('[data-rel-save]').forEach(btn => btn.onclick = async () => {
-        const row = btn.closest('.gc-rel-row');
-        const rid = Number(row.dataset.relId);
-        const relType = row.querySelector('[data-rel-type]').value;
-        btn.disabled = true;
-        try {
-          const res = await fetch(`${API}/concepts/relations/${rid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ relation: relType }) });
-          if (!res.ok) throw new Error((await res.json()).detail || '保存失败');
-          showMessage('关系类型已更新。');
-          loadGraph().catch(() => {});
-          await openGraphConceptCard(concept, { fromHistory: true, tab: 'edit' });
-        } catch (err) { showMessage(err.message); btn.disabled = false; }
-      });
-      body.querySelectorAll('[data-rel-flip]').forEach(btn => btn.onclick = async () => {
-        const rid = Number(btn.closest('.gc-rel-row').dataset.relId);
-        btn.disabled = true;
-        try {
-          const res = await fetch(`${API}/concepts/relations/${rid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reverse: true }) });
-          if (!res.ok) throw new Error((await res.json()).detail || '反转失败');
-          showMessage('已反转关系方向。');
-          loadGraph().catch(() => {});
-          await openGraphConceptCard(concept, { fromHistory: true, tab: 'edit' });
-        } catch (err) { showMessage(err.message); btn.disabled = false; }
-      });
-      body.querySelectorAll('[data-rel-del]').forEach(btn => btn.onclick = async () => {
-        const rid = Number(btn.closest('.gc-rel-row').dataset.relId);
-        if (!window.confirm('确认删除这条知识关系？删除后不可自动撤销。')) return;
-        btn.disabled = true;
-        try {
-          const res = await fetch(`${API}/concepts/relations/${rid}`, { method: 'DELETE' });
-          if (!res.ok) throw new Error((await res.json()).detail || '删除失败');
-          showMessage('已删除该关系。');
-          loadGraph().catch(() => {});
-          await openGraphConceptCard(concept, { fromHistory: true, tab: 'edit' });
-        } catch (err) { showMessage(err.message); btn.disabled = false; }
-      });
-    }
-
-    body.querySelectorAll('[data-gc-open-id]').forEach(btn => btn.onclick = async () => {
-      const targetId = Number(btn.dataset.gcOpenId);
-      let nextConcept = _lookupGraphConcept(targetId);
-      if (!nextConcept) {
-        try {
-          const r = await fetch(`${API}/concepts/${targetId}`);
-          const d = await r.json();
-          if (r.ok && d.id) nextConcept = d;
-        } catch (_) {}
-      }
-      if (nextConcept) openGraphConceptCard(nextConcept, { tab: 'overview' });
-    });
-
-    typesetMath(card);
-  };
-
-  card.querySelectorAll('[data-gc-tab]').forEach(btn => btn.onclick = () => {
-    graphInspectorState.tab = btn.dataset.gcTab;
-    card.querySelectorAll('[data-gc-tab]').forEach(t => t.setAttribute('aria-selected', String(t === btn)));
-    renderTabBody();
-  });
-
-  try {
-    const [relRes, pathRes, progressRes, srcRes, detailRes] = await Promise.all([
-      fetch(`${API}/concepts/${encodeURIComponent(concept.id)}/relations`),
-      fetch(`${API}/concepts/${encodeURIComponent(concept.id)}/learning-path`),
-      fetch(`${API}/concepts/learning-progress`),
-      fetch(`${API}/knowledge/concepts/${encodeURIComponent(concept.id)}/sources`),
-      fetch(`${API}/concepts/${encodeURIComponent(concept.id)}`),
-    ]);
-    const [relations, path, progress, sourcesData, fullConcept] = await Promise.all([
-      relRes.json(),
-      pathRes.json(),
-      progressRes.json(),
-      srcRes.json().catch(() => ({ items: [] })),
-      detailRes.json().catch(() => null),
-    ]);
-    if (card.dataset.conceptId !== String(concept.id)) return;
-    if (!relRes.ok) throw new Error(relations.detail || '关联读取失败');
-    const progressMap = new Map((progress.items || []).map(item => [String(item.concept_id), item]));
-    fetchedData = {
-      relations,
-      path,
-      pathOk: pathRes.ok,
-      progressMap,
-      conceptSources: sourcesData.items || [],
-      fullConcept: fullConcept?.id ? fullConcept : concept,
-    };
-    renderTabBody();
-    if (showCompare) typesetMath(card.querySelector('#graphCompareSlot'));
-  } catch (error) {
-    const body = card.querySelector('#gcBody');
-    if (body) body.textContent = `知识点详情暂不可用：${error.message}`;
-  }
-}
-
-function initGraphCardDrag() { /* Replaced by dockable inspector drawer */ }
 
 $('askForm').addEventListener('submit', ask);
 ensureAskCancelButton();
 ensureAnswerFeedback();
-ensureAdminPanel();
 $('generateGraphButton').addEventListener('click', generateRelatedGraph);
 $('saveGraphButton').addEventListener('click', validateAndSaveGraph);
 $('cancelGraphCandidate').addEventListener('click', toggleGraphCandidate);
@@ -845,148 +431,6 @@ ensureBatchAuditButton();
 loadGraph();
 loadCandidateStats();
 loadCandidateHistory();
-// Consolidated single-fetch ops & retry-alert loaders (no duplicate double-fetches).
-let operationsWindowMinutes = 60;
-loadRetryAlerts = async function () {
-  let panel = $('retryAlerts');
-  if (!panel) {
-    panel = document.createElement('details');
-    panel.id = 'retryAlerts';
-    panel.className = 'retry-jobs';
-    panel.innerHTML = '<summary>重试失败告警</summary><div class="retry-alert-info"></div>';
-    ($('utilityDrawer')?.querySelector('.utility-grid') || $('graph')).appendChild(panel);
-  }
-  try {
-    const response = await fetch(`${API}/ai/retry-alerts?window_minutes=60`);
-    const data = await response.json();
-    if (!response.ok) throw new Error();
-    const baseHtml = data.alert
-      ? `<b class="health-warning">⚠ 最近 1 小时有 ${data.failed_count} 个任务最终失败</b>${(data.items || []).slice(0, 3).map(item => `<div class="retry-alert-item"><span>${escapeHtml(item.question)}</span><small>${escapeHtml(item.error || '未知错误')}</small></div>`).join('')}`
-      : '<span class="muted">最近 1 小时没有最终失败任务</span>';
-    const rates = Object.entries(data.provider_failure_rates || {}).map(([name, value]) => `${name} 失败率 ${value.failure_rate == null ? '—' : `${Math.round(value.failure_rate * 100)}%`}`).join(' · ');
-    const trend = (data.trend_by_hour || []).slice(-4).map(item => `${escapeHtml(item.hour.slice(11, 16))} ${item.failed_count}`).join(' · ');
-    const analyticsHtml = (rates || trend) ? `<small class="retry-analytics">供应商：${escapeHtml(rates || '暂无调用')}${trend ? ` · 每小时失败：${trend}` : ''}</small>` : '';
-    panel.querySelector('.retry-alert-info').innerHTML = baseHtml + analyticsHtml;
-  } catch (error) {
-    panel.querySelector('.retry-alert-info').textContent = '重试告警暂不可用';
-  }
-};
-loadOperationsDashboard = async function () {
-  let panel = $('operationsDashboard');
-  if (!panel) {
-    panel = document.createElement('details');
-    panel.id = 'operationsDashboard';
-    panel.className = 'retry-jobs';
-    panel.innerHTML = '<summary>运营健康总览</summary><div class="ops-dashboard-info"></div>';
-    ($('utilityDrawer')?.querySelector('.utility-grid') || $('graph')).appendChild(panel);
-  }
-  let controls = panel.querySelector('.ops-controls');
-  if (!controls) {
-    controls = document.createElement('div');
-    controls.className = 'ops-controls';
-    controls.innerHTML = '<label>时间范围 <select><option value="60">1 小时</option><option value="360">6 小时</option><option value="1440">24 小时</option><option value="10080">7 天</option></select></label><a target="_blank">导出 CSV</a>';
-    panel.querySelector('summary').after(controls);
-    controls.querySelector('select').value = String(operationsWindowMinutes);
-    controls.querySelector('select').onchange = () => { operationsWindowMinutes = Number(controls.querySelector('select').value); loadOperationsDashboard(); };
-  }
-  controls.querySelector('a').href = `${API}/ai/ops-dashboard/export?window_minutes=${operationsWindowMinutes}`;
-  try {
-    const response = await fetch(`${API}/ai/ops-dashboard?window_minutes=${operationsWindowMinutes}`);
-    const data = await response.json();
-    if (!response.ok) throw new Error();
-    const sources = Object.entries(data.by_source || {}).map(([name, value]) => `${escapeHtml(name)} ${Math.round((value.average_quality || 0) * 100)}%/${value.count}次`).join(' · ') || '暂无回答';
-    const providers = Object.entries(data.provider_failure_rates || {}).map(([name, value]) => `${escapeHtml(name)} ${value.failure_rate == null ? '—' : `${Math.round(value.failure_rate * 100)}%`}`).join(' · ');
-    panel.querySelector('.ops-dashboard-info').innerHTML = `<b class="ops-${escapeHtml(data.health || 'healthy')}">${data.health === 'degraded' ? '需要关注' : '运行正常'}</b><div>回答 ${data.answer_count || 0} · 平均质量 ${data.average_quality == null ? '—' : `${Math.round(data.average_quality * 100)}%`} · 平均耗时 ${data.average_duration_seconds == null ? '—' : `${data.average_duration_seconds}s`} · 失败重试 ${data.failed_retry_jobs || 0}</div><div>来源：${sources}</div><div>供应商失败率：${providers || '暂无调用'}</div>`;
-  } catch (error) {
-    panel.querySelector('.ops-dashboard-info').textContent = '运营统计暂不可用';
-  }
-};
-
-let managementLoaded = false;
-function loadManagementPanels(force = false) {
-  if (managementLoaded && !force) return;
-  managementLoaded = true;
-  loadRetryJobs();
-  loadRetryAlerts();
-  loadOperationsDashboard();
-  loadCacheStatus();
-  loadHealthMetrics();
-  loadTaskHistory();
-  loadAnswerStats();
-  loadAnswerHistory();
-  loadAnswerReviews();
-  loadSecurityEvents();
-  loadMaintenanceConsole();
-  ensureTracePanel();
-  loadRequestLogs();
-  loadLocalTemplates();
-  ensureTemplatePreview();
-  ensureTemplateHistory();
-  ensureTemplateBackup();
-  loadTemplateReview();
-  loadTemplateStats();
-  loadTemplateUsage();
-  loadTemplateRecommendations();
-  loadSampleStats();
-  loadSampleRecommendations();
-  loadTemplateAuditLog();
-  ensureAuditExport();
-  ensureTemplateAB();
-}
-// Mount static shell panels lazily when entering Management; avoid 20+ startup fetches on #ask.
-document.addEventListener('workspacechange', (event) => {
-  if (event.detail?.view === 'management') loadManagementPanels(false);
-});
-if (location.hash === '#management') loadManagementPanels(false);
-// Poll monitoring panels only while tab is visible and user is actively viewing Management.
-setInterval(() => {
-  if (document.hidden || document.body.dataset.workspace !== 'management') return;
-  loadHealthMetrics();
-  loadRetryAlerts();
-  loadOperationsDashboard();
-}, 30000);
-setInterval(() => {
-  if (document.hidden || document.body.dataset.workspace !== 'management') return;
-  loadTaskHistory();
-}, 15000);
-const restoreTaskBase = restoreTask;
-restoreTask = async function (requestId) {
-  try {
-    const response = await fetch(`${API}/ai/tasks/${encodeURIComponent(requestId)}`);
-    const task = await response.json();
-    if (response.ok) renderTaskDetail(task);
-  } catch (error) { /* 原恢复逻辑会显示可用的错误 */ }
-  return restoreTaskBase(requestId);
-};
-ensureTaskDetailPanel();
-const renderTaskDetailBase = renderTaskDetail;
-renderTaskDetail = function (task) {
-  renderTaskDetailBase(task);
-  const detail = $('taskDetail').querySelector('.task-detail-info');
-  detail.querySelector('[data-task-retry]')?.remove();
-  if (['failed', 'cancelled'].includes(task.status)) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.dataset.taskRetry = task.request_id;
-    button.className = 'task-retry-button';
-    button.textContent = '重新执行';
-    button.onclick = () => retryTask(task.request_id);
-    detail.appendChild(button);
-  }
-};
-
-function ensureUtilityDrawer() {
-  if ($('utilityDrawer')) return;
-  const graph = $('graph');
-  const drawer = document.createElement('details');
-  drawer.id = 'utilityDrawer';
-  drawer.className = 'utility-drawer';
-  drawer.innerHTML = '<summary><span><b>更多工具</b><small>运维、历史、模板与审核功能</small></span><em>按需展开</em></summary><div class="utility-grid"></div>';
-  const grid = drawer.querySelector('.utility-grid');
-  [...graph.children].filter(element => element.matches('details.retry-jobs')).forEach(element => grid.appendChild(element));
-  $('managementTools').appendChild(drawer);
-}
-ensureUtilityDrawer();
 ensureConceptSearch();
 
 // 统一将本次问答的追踪 ID 放入查询面板，便于故障后立即定位。
@@ -1030,6 +474,7 @@ function sourceBadgeInfo(meta = {}) {
     return { text: meta.answer_source === 'local_hint' ? '本地启发提示' : '启发提示', cls: 'is-hint' };
   }
   const src = meta.answer_source || '';
+  if (src === 'symbolic_math_guided') return { text: 'SymPy 验算 · 分步推导', cls: 'is-tool' };
   if (src === 'symbolic_math_tool') return { text: 'SymPy 符号验算', cls: 'is-tool' };
   if (src === 'exact_calculus_tool' || src === 'exact_tool') return { text: '精确符号计算', cls: 'is-tool' };
   if (src === 'polynomial_identity_tool') return { text: '多项式恒等式工具', cls: 'is-tool' };
@@ -1186,6 +631,23 @@ function decorateAssistantMessage(item, message) {
   inspectBtn.textContent = '查看依据';
   inspectBtn.addEventListener('click', () => inspectAssistantMessage(message, item));
   footerActions.appendChild(inspectBtn);
+
+  if (metadata.answer_source === 'symbolic_math_tool') {
+    const deriveBtn = document.createElement('button');
+    deriveBtn.type = 'button';
+    deriveBtn.className = 'msg-footer-btn is-accent';
+    deriveBtn.textContent = '展开分步推导 ↗';
+    deriveBtn.title = '锁定当前 SymPy 精确结论，让 DeepSeek 展开详细推导步骤与直观解释';
+    deriveBtn.addEventListener('click', () => {
+      if (askController) return;
+      let prevUser = item.previousElementSibling;
+      while (prevUser && !prevUser.classList.contains('user')) prevUser = prevUser.previousElementSibling;
+      const origQ = (prevUser?.dataset?.rawContent || metadata.question || '').trim();
+      if (!origQ) { showMessage('未找到对应的原题目。'); return; }
+      conversationAsk(null, { overrideQuestion: origQ, explainWithModel: true });
+    });
+    footerActions.appendChild(deriveBtn);
+  }
 
   if (message.answer_id) {
     const saveBtn = document.createElement('button');
@@ -1395,17 +857,47 @@ function restoreConversationAnswer(messages) {
   $('answerStatus').textContent = '已恢复历史回答 · ' + (metadata.answer_source === 'exact_calculus_tool' ? '受限多项式精确计算' : metadata.teaching_mode === 'hint' ? '教学提示' : sourceBadgeInfo(metadata).text);
 }
 
-async function loadConversationList() {
+let conversationSearchQuery = '';
+async function loadConversationList(queryOverride = null) {
   const list = $('conversationList');
+  if (queryOverride !== null) conversationSearchQuery = queryOverride;
   try {
-    const response = await fetch(`${API}/conversations`);
+    const qs = conversationSearchQuery.trim() ? `?q=${encodeURIComponent(conversationSearchQuery.trim())}` : '';
+    const response = await fetch(`${API}/conversations${qs}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '读取失败');
     const savedItems = (data.items || []).filter(item => Number(item.message_count || 0) > 0);
-    list.innerHTML = savedItems.map(item => `<button type="button" class="conversation-item ${item.id === activeConversationId ? 'is-active' : ''}" data-conversation-id="${item.id}"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.topic || `${item.message_count || 0} 条消息`)} · ${conversationTime(item.updated_at)}</small></button>`).join('') || '<span>还没有保存的对话</span>';
+    const emptyText = conversationSearchQuery.trim() ? '未找到匹配的历史对话' : '还没有保存的对话';
+    list.innerHTML = savedItems.map(item => `<button type="button" class="conversation-item ${item.id === activeConversationId ? 'is-active' : ''}" data-conversation-id="${item.id}"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.topic || `${item.message_count || 0} 条消息`)} · ${conversationTime(item.updated_at)}</small></button>`).join('') || `<span>${emptyText}</span>`;
     list.querySelectorAll('[data-conversation-id]').forEach(button => button.addEventListener('click', () => selectConversation(Number(button.dataset.conversationId))));
   } catch (error) {
     list.innerHTML = '<span>对话服务暂不可用</span>';
+  }
+}
+
+async function exportActiveConversation() {
+  if (!activeConversationId) {
+    showMessage('当前还没有可导出的对话。');
+    return;
+  }
+  const hasMsgs = $('chatTimeline')?.querySelector('.chat-message');
+  if (!hasMsgs) {
+    showMessage('当前对话尚无消息，发送提问后再导出 Markdown。');
+    return;
+  }
+  try {
+    const response = await fetch(`${API}/conversations/${activeConversationId}/export`);
+    if (!response.ok) throw new Error('导出失败');
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `math-conversation-${activeConversationId}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showMessage('已导出当前对话为 Markdown（含 LaTeX 公式与参考依据）。');
+  } catch (error) {
+    showMessage(`导出对话失败：${error.message}`);
   }
 }
 
@@ -1555,6 +1047,11 @@ async function requestConversationStream(question, signal, streamState, options 
     pinned_chunk_ids: pinState.pinned_chunk_ids || [],
     pinned_note_ids: pinState.pinned_note_ids || [],
   };
+  if (options.explainWithModel) {
+    payload.explain_with_model = true;
+    payload.agent_mode = true;
+    payload.automatic_verification = true;
+  }
   if (options.retryUserMessageId) payload.retry_user_message_id = options.retryUserMessageId;
   if (options.editMessageId) payload.edit_message_id = options.editMessageId;
 
@@ -2110,262 +1607,14 @@ document.querySelectorAll('[data-sympy-preset]').forEach(btn => {
   });
 });
 $('newConversation').addEventListener('click', createConversation);
+$('exportConversation')?.addEventListener('click', exportActiveConversation);
+let convSearchTimer = 0;
+$('conversationSearch')?.addEventListener('input', event => {
+  clearTimeout(convSearchTimer);
+  const val = event.target.value;
+  convSearchTimer = window.setTimeout(() => loadConversationList(val), 200);
+});
 $('renameConversation').addEventListener('click', renameActiveConversation);
 $('deleteConversation').addEventListener('click', deleteActiveConversation);
-
-/* Context Enhancement: Structured 5-bucket Memory Anchors + Context Pinning + Budget Meter */
-(() => {
-  const ANCHOR_META = [
-    ['definitions', '定义与假设'],
-    ['symbols', '符号约定'],
-    ['lemmas', '已证引理'],
-    ['open_questions', '待解疑问'],
-    ['rejected_paths', '已否定路径'],
-  ];
-  let state = {
-    include_unreviewed_drafts: false,
-    include_study_notes: true,
-    pinned_concept_ids: [],
-    pinned_chunk_ids: [],
-    pinned_note_ids: [],
-    pinned_concepts: [],
-    pinned_chunks: [],
-    pinned_notes: [],
-    anchors: { definitions: [], symbols: [], lemmas: [], open_questions: [], rejected_paths: [] },
-    budget: { total_limit: 16800, used_chars: 0, message_count: 0 },
-  };
-  let pickerTab = 'concept';
-
-  function formatK(n) {
-    const num = Number(n || 0);
-    return num >= 1000 ? `${(num / 1000).toFixed(1)}k` : String(num);
-  }
-
-  function anchorTotal() {
-    return ANCHOR_META.reduce((sum, [key]) => sum + ((state.anchors?.[key] || []).length), 0);
-  }
-
-  function renderAnchors() {
-    const panel = $('contextAnchorsPanel');
-    if (!panel) return;
-    panel.innerHTML = `<div class="anchor-panel-head"><b>本对话结构化记忆</b><div><button type="button" id="refreshAnchorsBtn">自动重新提取</button><button type="button" id="saveAnchorsBtn" class="tb-primary-btn">保存修改</button></div></div><div class="anchor-grid">${ANCHOR_META.map(([key, label]) => `<label><span>${label}</span><textarea data-anchor-bucket="${key}" rows="2" placeholder="每行一条…">${escapeHtml((state.anchors?.[key] || []).join('\n'))}</textarea></label>`).join('')}</div><small class="muted">这些锚点会随后续每轮提问动态注入上下文，避免长推导丢失前提或符号约定。</small>`;
-    panel.querySelector('#refreshAnchorsBtn')?.addEventListener('click', async () => {
-      if (!activeConversationId) return;
-      try {
-        const res = await fetch(`${API}/conversations/${activeConversationId}/summary/refresh`, { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || '刷新失败');
-        loadFromConversation(data.context, activeConversationId);
-        showMessage('已重新提取本对话结构化记忆锚点。');
-      } catch (err) { showMessage(err.message); }
-    });
-    panel.querySelector('#saveAnchorsBtn')?.addEventListener('click', async () => {
-      const anchors = {};
-      panel.querySelectorAll('[data-anchor-bucket]').forEach(el => {
-        anchors[el.dataset.anchorBucket] = el.value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 8);
-      });
-      state.anchors = anchors;
-      await persistContext({ anchors });
-      renderBar();
-      showMessage('已保存本对话记忆锚点。');
-    });
-  }
-
-  function renderBar() {
-    const pills = $('contextPinnedPills');
-    if (!pills) return;
-    const chipHtml = [
-      ...(state.pinned_concepts || []).map(c => `<span class="context-pill is-concept"><b>概念</b>${escapeHtml(c.name)}<button type="button" data-unpin="concept:${c.id}" aria-label="移除概念 ${escapeHtml(c.name)}">×</button></span>`),
-      ...(state.pinned_chunks || []).map(c => `<span class="context-pill is-chunk${c.review_status !== 'approved' ? ' is-draft' : ''}"><b>教材</b>${escapeHtml((c.document_title || '').slice(0, 12))} p${Number(c.page_start || 1)}${c.review_status !== 'approved' ? '·草稿' : ''}<button type="button" data-unpin="chunk:${c.id}" aria-label="移除教材片段">×</button></span>`),
-      ...(state.pinned_notes || []).map(n => `<span class="context-pill is-note"><b>笔记</b>${escapeHtml((n.title || '').slice(0, 14))}<button type="button" data-unpin="note:${n.id}" aria-label="移除笔记">×</button></span>`),
-    ];
-    pills.innerHTML = chipHtml.join('');
-    pills.querySelectorAll('[data-unpin]').forEach(btn => btn.addEventListener('click', () => {
-      const [kind, rawId] = btn.dataset.unpin.split(':');
-      removeItem(kind, Number(rawId));
-    }));
-    const countEl = $('contextAnchorCount');
-    if (countEl) countEl.textContent = String(anchorTotal());
-    const draftBtn = $('toggleUnreviewedDrafts');
-    if (draftBtn) draftBtn.setAttribute('aria-pressed', String(Boolean(state.include_unreviewed_drafts)));
-    const used = Number(state.budget?.used_chars || 0);
-    const limit = Number(state.budget?.total_limit || 16800);
-    const pct = Math.min(100, Math.round((used / Math.max(limit, 1)) * 100));
-    const fill = $('contextBudgetFill');
-    const lbl = $('contextBudgetLabel');
-    if (fill) {
-      fill.style.width = `${pct}%`;
-      fill.dataset.level = pct > 85 ? 'high' : pct > 55 ? 'mid' : 'low';
-    }
-    if (lbl) lbl.textContent = `${formatK(used)} / ${formatK(limit)}`;
-    if (!$('contextAnchorsPanel')?.hidden) renderAnchors();
-  }
-
-  async function persistContext(patch = {}) {
-    if (!activeConversationId) return;
-    try {
-      const res = await fetch(`${API}/conversations/${activeConversationId}/context`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          include_unreviewed_drafts: state.include_unreviewed_drafts,
-          include_study_notes: state.include_study_notes,
-          pinned_concept_ids: state.pinned_concept_ids,
-          pinned_chunk_ids: state.pinned_chunk_ids,
-          pinned_note_ids: state.pinned_note_ids,
-          ...patch,
-        }),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      loadFromConversation(data, activeConversationId);
-    } catch (_) {}
-  }
-
-  function loadFromConversation(ctx) {
-    if (!ctx) {
-      state = {
-        include_unreviewed_drafts: false, include_study_notes: true,
-        pinned_concept_ids: [], pinned_chunk_ids: [], pinned_note_ids: [],
-        pinned_concepts: [], pinned_chunks: [], pinned_notes: [],
-        anchors: { definitions: [], symbols: [], lemmas: [], open_questions: [], rejected_paths: [] },
-        budget: { total_limit: 16800, used_chars: 0, message_count: 0 },
-      };
-    } else {
-      state = { ...state, ...ctx };
-    }
-    renderBar();
-  }
-
-  async function addConcept(concept) {
-    if (!concept?.id) return;
-    const id = Number(concept.id);
-    if (!state.pinned_concept_ids.includes(id)) {
-      state.pinned_concept_ids = [...state.pinned_concept_ids, id].slice(-20);
-      state.pinned_concepts = [...(state.pinned_concepts || []), { id, name: concept.name, type: concept.type, field: concept.field }].slice(-20);
-      renderBar();
-      await persistContext();
-    }
-    showMessage(`已将「${concept.name}」钉选至当前对话上下文。`);
-  }
-
-  async function addChunk(chunk) {
-    if (!chunk?.id && !chunk?.chunk_id) return;
-    const id = Number(chunk.id || chunk.chunk_id);
-    if (!state.pinned_chunk_ids.includes(id)) {
-      state.pinned_chunk_ids = [...state.pinned_chunk_ids, id].slice(-20);
-      state.pinned_chunks = [...(state.pinned_chunks || []), {
-        id,
-        document_id: chunk.document_id,
-        document_title: chunk.document_title || '教材',
-        page_start: chunk.page_start || 1,
-        heading: chunk.heading || '',
-        review_status: chunk.review_status || 'unreviewed',
-      }].slice(-20);
-      renderBar();
-      await persistContext();
-    }
-    showMessage(`已钉选教材片段（PDF 第 ${chunk.page_start || 1} 页）到当前对话。`);
-  }
-
-  async function addNote(note) {
-    if (!note?.id) return;
-    const id = Number(note.id);
-    if (!state.pinned_note_ids.includes(id)) {
-      state.pinned_note_ids = [...state.pinned_note_ids, id].slice(-20);
-      state.pinned_notes = [...(state.pinned_notes || []), { id, title: note.title, course: note.course }].slice(-20);
-      renderBar();
-      await persistContext();
-    }
-    showMessage(`已将笔记「${note.title}」钉选到当前对话。`);
-  }
-
-  async function removeItem(kind, id) {
-    if (kind === 'concept') {
-      state.pinned_concept_ids = state.pinned_concept_ids.filter(x => x !== id);
-      state.pinned_concepts = (state.pinned_concepts || []).filter(x => x.id !== id);
-    } else if (kind === 'chunk') {
-      state.pinned_chunk_ids = state.pinned_chunk_ids.filter(x => x !== id);
-      state.pinned_chunks = (state.pinned_chunks || []).filter(x => x.id !== id);
-    } else if (kind === 'note') {
-      state.pinned_note_ids = state.pinned_note_ids.filter(x => x !== id);
-      state.pinned_notes = (state.pinned_notes || []).filter(x => x.id !== id);
-    }
-    renderBar();
-    await persistContext();
-  }
-
-  async function runPickerSearch() {
-    const out = $('contextPickerResults');
-    if (!out) return;
-    const q = ($('contextPickerInput')?.value || '').trim();
-    out.innerHTML = '<span class="muted">搜索中…</span>';
-    try {
-      if (pickerTab === 'concept') {
-        const res = await fetch(`${API}/concepts/search?q=${encodeURIComponent(q)}&limit=10`);
-        const data = await res.json();
-        const items = data.items || [];
-        out.innerHTML = items.length ? items.map(c => `<button type="button" class="picker-row" data-pick-concept="${c.id}"><strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(c.field || '数学')} · ${escapeHtml(c.type || 'concept')}</small></button>`).join('') : '<span class="muted">没有找到匹配知识点</span>';
-        out.querySelectorAll('[data-pick-concept]').forEach(btn => btn.onclick = () => {
-          const item = items.find(x => String(x.id) === btn.dataset.pickConcept);
-          if (item) addConcept(item);
-        });
-      } else if (pickerTab === 'chunk') {
-        const res = await fetch(`${API}/knowledge/chunks/search?q=${encodeURIComponent(q)}&limit=10`);
-        const data = await res.json();
-        const items = data.items || [];
-        out.innerHTML = items.length ? items.map(c => `<button type="button" class="picker-row" data-pick-chunk="${c.id}"><strong>${escapeHtml(c.document_title)} · PDF p${Number(c.page_start || 1)}</strong><small>${c.review_status === 'approved' ? '已审核' : '未校对'} · ${escapeHtml((c.heading || c.content || '').slice(0, 60))}</small></button>`).join('') : '<span class="muted">没有找到匹配教材片段</span>';
-        out.querySelectorAll('[data-pick-chunk]').forEach(btn => btn.onclick = () => {
-          const item = items.find(x => String(x.id) === btn.dataset.pickChunk);
-          if (item) addChunk(item);
-        });
-      } else {
-        const res = await fetch(`${API}/notes`);
-        const data = await res.json();
-        const needle = q.toLowerCase();
-        const items = (data.items || []).filter(n => !n.archived && (!needle || `${n.title} ${n.content}`.toLowerCase().includes(needle))).slice(0, 10);
-        out.innerHTML = items.length ? items.map(n => `<button type="button" class="picker-row" data-pick-note="${n.id}"><strong>${escapeHtml(n.title)}</strong><small>${escapeHtml(n.course || '未分课程')}</small></button>`).join('') : '<span class="muted">没有找到匹配笔记</span>';
-        out.querySelectorAll('[data-pick-note]').forEach(btn => btn.onclick = () => {
-          const item = items.find(x => String(x.id) === btn.dataset.pickNote);
-          if (item) addNote(item);
-        });
-      }
-    } catch (err) {
-      out.innerHTML = `<span class="muted">搜索失败：${escapeHtml(err.message)}</span>`;
-    }
-  }
-
-  $('toggleContextAnchors')?.addEventListener('click', () => {
-    const panel = $('contextAnchorsPanel');
-    const next = panel.hidden;
-    panel.hidden = !next;
-    $('toggleContextAnchors').setAttribute('aria-expanded', String(next));
-    if (next) renderAnchors();
-  });
-  $('toggleUnreviewedDrafts')?.addEventListener('click', async () => {
-    state.include_unreviewed_drafts = !state.include_unreviewed_drafts;
-    renderBar();
-    await persistContext();
-    showMessage(state.include_unreviewed_drafts ? '已开启「未校对教材草稿」参考；回答中会标注 OCR 风险。' : '已切换为仅引用已审核教材片段。');
-  });
-  $('openContextPicker')?.addEventListener('click', () => {
-    const pop = $('contextPickerPopover');
-    pop.hidden = !pop.hidden;
-    if (!pop.hidden) { $('contextPickerInput')?.focus(); runPickerSearch(); }
-  });
-  $('closeContextPicker')?.addEventListener('click', () => { $('contextPickerPopover').hidden = true; });
-  document.querySelectorAll('[data-pin-tab]').forEach(btn => btn.addEventListener('click', () => {
-    pickerTab = btn.dataset.pinTab;
-    document.querySelectorAll('[data-pin-tab]').forEach(x => x.setAttribute('aria-pressed', String(x === btn)));
-    runPickerSearch();
-  }));
-  $('contextPickerGo')?.addEventListener('click', runPickerSearch);
-  $('contextPickerInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runPickerSearch(); } });
-
-  renderBar();
-  window.MathContextPin = { loadFromConversation, addConcept, addChunk, addNote, removeItem, getState: () => ({ ...state }), renderBar };
-})();
-
-ensureConversation().finally(restorePendingAgent);
 
 window.MathGraphs={async openCandidate(id){MathWorkspace.showView("graph");await loadCandidate(id);}};

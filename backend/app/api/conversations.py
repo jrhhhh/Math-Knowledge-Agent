@@ -10,9 +10,10 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
@@ -56,6 +57,7 @@ class MessageCreate(BaseModel):
     teaching_mode: Literal["explain", "hint"] = "explain"
     automatic_verification: bool = False
     deep_thinking: bool = False
+    explain_with_model: bool = False
     retry_user_message_id: int | None = None
     edit_message_id: int | None = None
     include_unreviewed_drafts: bool | None = None
@@ -210,6 +212,7 @@ def ask_request(payload: MessageCreate, prompt: str, conversation: Conversation 
         agent_parameters=payload.agent_parameters,
         teaching_mode=payload.teaching_mode,
         deep_thinking=payload.deep_thinking and payload.teaching_mode != "hint",
+        explain_with_model=bool(payload.explain_with_model) and payload.teaching_mode != "hint",
         **ctx_args,
     )
 
@@ -402,14 +405,94 @@ def create_conversation(payload: ConversationCreate, db: Session = Depends(get_d
 
 
 @router.get("")
-def list_conversations(db: Session = Depends(get_db)):
-    items = db.query(Conversation).order_by(Conversation.updated_at.desc()).all()
+def list_conversations(db: Session = Depends(get_db), q: str | None = Query(default=None, max_length=120)):
+    counts = dict(
+        db.query(ConversationMessage.conversation_id, func.count(ConversationMessage.id))
+        .group_by(ConversationMessage.conversation_id)
+        .all()
+    )
+    query = db.query(Conversation).order_by(Conversation.updated_at.desc())
+    q_text = q.strip() if isinstance(q, str) else ""
+    if q_text:
+        pattern = f"%{q_text}%"
+        matched_msg_cids = [
+            cid for (cid,) in db.query(ConversationMessage.conversation_id)
+            .filter(ConversationMessage.content.ilike(pattern))
+            .distinct()
+            .all()
+        ]
+        filters = [Conversation.title.ilike(pattern), Conversation.topic.ilike(pattern)]
+        if matched_msg_cids:
+            filters.append(Conversation.id.in_(matched_msg_cids))
+        query = query.filter(or_(*filters))
     saved_items = []
-    for item in items:
-        message_count = db.query(ConversationMessage).filter_by(conversation_id=item.id).count()
+    for item in query.all():
+        message_count = counts.get(item.id, 0)
         if message_count:
             saved_items.append(serialize_conversation(item, message_count))
     return {"items": saved_items}
+
+
+@router.get("/{conversation_id}/export")
+def export_conversation_markdown(conversation_id: int, db: Session = Depends(get_db)):
+    item = get_conversation_or_404(conversation_id, db)
+    messages = db.query(ConversationMessage).filter_by(conversation_id=item.id).order_by(ConversationMessage.id.asc()).all()
+    ctx = load_conversation_context(item)
+    source_labels = {
+        "symbolic_math_tool": "SymPy 符号验算",
+        "symbolic_math_guided": "SymPy 验算 · 分步推导",
+        "exact_calculus_tool": "精确多项式计算",
+        "polynomial_identity_tool": "多项式恒等式校验",
+        "deepseek": "DeepSeek",
+        "tutor_hint": "启发式提示",
+        "local_fallback": "本地兜底",
+    }
+    lines = [
+        f"# {item.title}",
+        "",
+        f"- **对话 ID**：`#{item.id}`",
+        f"- **更新时间**：{item.updated_at.isoformat()} UTC",
+        f"- **消息条数**：{len(messages)}",
+    ]
+    if item.topic:
+        lines.append(f"- **主题**：{item.topic}")
+    anchor_lines = []
+    for bucket in ANCHOR_BUCKETS:
+        entries = ctx.get("anchors", {}).get(bucket) or []
+        if entries:
+            anchor_lines.append(f"### {ANCHOR_LABELS[bucket]}")
+            anchor_lines.extend(f"- {entry}" for entry in entries)
+    if anchor_lines:
+        lines.extend(["", "## 对话记忆锚点", "", *anchor_lines])
+    lines.extend(["", "## 对话记录", ""])
+    turn = 0
+    for msg in messages:
+        if msg.role == "user":
+            turn += 1
+            lines.extend([f"### 第 {turn} 轮 · 提问", "", msg.content.strip(), ""])
+        else:
+            meta = json.loads(msg.metadata_json) if msg.metadata_json else {}
+            src = source_labels.get(meta.get("answer_source") or "", meta.get("answer_source") or "AI")
+            lines.extend([f"#### 解答（{src}）", "", msg.content.strip(), ""])
+            sources = meta.get("knowledge_sources") or []
+            if sources:
+                refs = "；".join(
+                    f"[S{s.get('chunk_id')}] {s.get('document_title', '')} p.{s.get('page_start', '?')}"
+                    for s in sources[:6]
+                )
+                lines.extend([f"> **参考教材出处**：{refs}", ""])
+            tools = [t for t in (meta.get("agent_tool_evidence") or []) if t.get("status") in {"computed", "symbolically_verified"}]
+            if tools:
+                methods = "、".join(dict.fromkeys(str(t.get("method") or t.get("tool_name") or "tool") for t in tools))
+                lines.extend([f"> **工具验证依据**：`{methods}`", ""])
+            lines.append("---")
+            lines.append("")
+    md = "\n".join(lines).strip() + "\n"
+    return Response(
+        md,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="math-conversation-{conversation_id}.md"'},
+    )
 
 
 @router.get("/{conversation_id}")

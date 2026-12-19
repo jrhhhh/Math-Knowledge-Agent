@@ -312,7 +312,8 @@
   const convList = getEl('conversationList');
   let convFilterInput = getEl('conversationFilter');
 
-  if (railHead && !convFilterInput) {
+  // If the server-backed #conversationSearch is already rendered in HTML, do not inject a duplicate input.
+  if (railHead && !convFilterInput && !getEl('conversationSearch')) {
     const wrap = document.createElement('div');
     wrap.className = 'conversation-filter-wrap';
     wrap.innerHTML = '<input id="conversationFilter" type="search" placeholder="筛选对话…" aria-label="筛选历史对话" />';
@@ -328,9 +329,11 @@
     });
   }
 
-  convFilterInput?.addEventListener('input', applyConversationFilter);
-  if (convList) {
-    new MutationObserver(applyConversationFilter).observe(convList, { childList: true });
+  if (convFilterInput) {
+    convFilterInput.addEventListener('input', applyConversationFilter);
+    if (convList) {
+      new MutationObserver(applyConversationFilter).observe(convList, { childList: true });
+    }
   }
 
   /* ------------------------------------------------------------------
