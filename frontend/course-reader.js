@@ -485,6 +485,12 @@ function renderMessage(item) {
         } catch (e) { withdraw.disabled = false; notify(e.message); }
       };
       footer.appendChild(withdraw);
+      if (meta.action === 'quiz') {
+        const openDrafts = document.createElement('button');
+        openDrafts.type = 'button'; openDrafts.textContent = '查看练习草稿 →';
+        openDrafts.onclick = () => setChatPane('drafts');
+        footer.appendChild(openDrafts);
+      }
     }
     const detail = document.createElement('details');
     detail.innerHTML = `<summary>来源版本与核对范围</summary><p>模型讲解未获数学验证。教材：${escape(ctx.title)} · ${notices[ctx.document_review_status] || '待核对'}。</p>${(ctx.sources || []).map(s => `<p>PDF ${s.page_start} 页 · ${notices[s.review_status] || '待校对'} · 文本版本 ${escape(s.content_hash?.slice(0, 12))}</p>`).join('')}`;
@@ -532,17 +538,57 @@ async function loadChat() {
   renderMessages(true);
 }
 
+function setChatPane(pane = 'chat') {
+  const target = pane === 'drafts' ? 'drafts' : 'chat';
+  document.querySelectorAll('[data-cr-pane-tab]').forEach(btn => {
+    btn.setAttribute('aria-selected', String(btn.dataset.crPaneTab === target));
+  });
+  document.querySelectorAll('[data-cr-pane]').forEach(panel => {
+    panel.hidden = panel.dataset.crPane !== target;
+  });
+  if (target === 'drafts') {
+    math($('crDraftList'));
+  } else {
+    syncScrollButton();
+  }
+}
+
+let wideChatActive = false;
+function applyWideChat(active) {
+  wideChatActive = Boolean(active);
+  const btn = $('crExpandChat');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(wideChatActive));
+    btn.textContent = wideChatActive ? '还原分栏' : '宽栏';
+  }
+  const ratio = wideChatActive ? 0.36 : (state?.panel_ratio ?? 0.52);
+  root.style.setProperty('--cr-ratio', `${ratio * 100}%`);
+  $('crDivider')?.setAttribute('aria-valuenow', Math.round(ratio * 100));
+  requestAnimationFrame(fitZoom);
+}
+
 async function draftList() {
   if (!book) return;
   const id = book.id;
   const d = await request(`/course-reader/books/${id}/drafts`);
   if (book?.id !== id) return;
-  $('crDraftCount').textContent = d.items.filter(x => x.status === 'draft').length;
-  $('crDraftList').innerHTML = d.items.map(x => `<article class="cr-draft" data-draft="${x.id}"><small>PDF ${x.source.start}–${x.source.end} 页 · ${x.status === 'approved' ? '已人工确认' : '模型生成，待核对'}</small>${x.status === 'approved' ? `<p>${escape(x.title)}</p><button type="button" data-practice="${x.problem_id}">开始练习</button>` : `<label>标题<input type="text" data-field="title" value="${escape(x.title)}"></label><label>题目<textarea data-field="content">${escape(x.content)}</textarea></label><div class="cr-draft-preview" data-preview="content">${renderReaderMarkdown(x.content)}</div><details><summary>核对参考解答</summary><label>参考解答<textarea data-field="solution">${escape(x.solution)}</textarea></label><div class="cr-draft-preview" data-preview="solution">${renderReaderMarkdown(x.solution)}</div></details><label><input type="checkbox" data-confirm> 我已核对题目、条件与参考解答</label><button type="button" data-approve>确认并加入练习</button>`}</article>`).join('') || '<p>生成的教材练习会先保存在这里。</p>';
-  $('crDraftList').querySelectorAll('textarea[data-field]').forEach(area => {
-    area.addEventListener('input', () => {
-      const target = area.closest('.cr-draft')?.querySelector(`[data-preview="${area.dataset.field}"]`);
-      if (target) { target.innerHTML = renderReaderMarkdown(area.value); math(target); }
+  const pendingCount = d.items.filter(x => x.status === 'draft').length;
+  $('crDraftCount').textContent = pendingCount;
+  $('crDraftList').innerHTML = d.items.map(x => {
+    const isApproved = x.status === 'approved';
+    const meta = `<div class="cr-draft-meta"><span>PDF ${x.source.start}–${x.source.end} 页</span><span class="source-badge ${isApproved ? 'is-tool' : 'is-fallback'}">${isApproved ? '已人工确认' : '待核对草稿'}</span></div>`;
+    if (isApproved) {
+      return `<article class="cr-draft cr-draft-card is-approved" data-draft="${x.id}">${meta}<h4>${escape(x.title)}</h4><div class="cr-draft-rendered">${renderReaderMarkdown(x.content)}</div><div class="cr-draft-approve-bar"><button type="button" class="tb-primary-btn" data-practice="${x.problem_id}">开始练习 ↗</button></div></article>`;
+    }
+    return `<article class="cr-draft cr-draft-card" data-draft="${x.id}">${meta}<h4 class="cr-draft-title" data-preview="title">${escape(x.title)}</h4><div class="cr-draft-rendered" data-preview="content">${renderReaderMarkdown(x.content)}</div><details class="cr-draft-sol"><summary>查看参考解答</summary><div class="cr-draft-rendered" data-preview="solution">${renderReaderMarkdown(x.solution)}</div></details><details class="cr-draft-edit"><summary>编辑题干与参考解答</summary><label>标题<input type="text" data-field="title" value="${escape(x.title)}"></label><label>题目<textarea rows="5" data-field="content">${escape(x.content)}</textarea></label><label>参考解答<textarea rows="6" data-field="solution">${escape(x.solution)}</textarea></label></details><div class="cr-draft-approve-bar"><label><input type="checkbox" data-confirm> 我已核对题目、条件与参考解答</label><button type="button" class="tb-primary-btn" data-approve>确认并加入练习</button></div></article>`;
+  }).join('') || '<p class="cr-empty">暂无练习草稿。在对话区或点击上方「＋ 再生成一道」，生成的题目会完整展示在这里。</p>';
+  $('crDraftList').querySelectorAll('input[data-field="title"], textarea[data-field]').forEach(el => {
+    el.addEventListener('input', () => {
+      const card = el.closest('.cr-draft');
+      const target = card?.querySelector(`[data-preview="${el.dataset.field}"]`);
+      if (!target) return;
+      if (el.dataset.field === 'title') target.textContent = el.value;
+      else { target.innerHTML = renderReaderMarkdown(el.value); math(target); }
     });
   });
   math($('crDraftList'));
@@ -713,6 +759,7 @@ function busy(value) {
   $('crGraph').disabled = value || !messages.some(m => m.role === 'assistant' && m.status === 'completed');
   $('crSend').disabled = value;
   $('crQuiz').disabled = value;
+  if ($('crDraftGenerateBtn')) $('crDraftGenerateBtn').disabled = value;
   $('crBook').disabled = value;
   $('crConversation').disabled = value;
   $('crNewChat').disabled = value;
@@ -863,9 +910,8 @@ async function send(action = 'explain', suggestion = '', options = {}) {
     scrollMessages(false);
     $('crChatStatus').textContent = '回答已保存。点击原页核对出处；模型解释未获数学验证。';
     if (finalResult.draft_id) {
-      $('crDraftPanel').open = true;
       await draftList();
-      $('crDraftPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      setChatPane('drafts');
     }
     // Sync conversation title without wiping scroll state
     const convData = await request(`/course-reader/books/${id}/conversations`);
@@ -1016,6 +1062,14 @@ const suggestions = {
 };
 document.querySelectorAll('[data-cr-action]').forEach(b => b.onclick = () => send(b.dataset.crAction, suggestions[b.dataset.crAction]));
 $('crQuiz').onclick = () => send('quiz', '请依据本轮教材范围生成一道可练习的题目，并提供待核对的参考解答。');
+$('crDraftGenerateBtn')?.addEventListener('click', () => {
+  setChatPane('chat');
+  send('quiz', '请依据本轮教材范围生成一道可练习的题目，并提供待核对的参考解答。');
+});
+document.querySelectorAll('[data-cr-pane-tab]').forEach(btn => {
+  btn.addEventListener('click', () => setChatPane(btn.dataset.crPaneTab));
+});
+$('crExpandChat')?.addEventListener('click', () => applyWideChat(!wideChatActive));
 $('crCancel').onclick = () => controller?.abort();
 $('crScope').onchange = () => { if ($('crScope').value === 'range') { $('crRangeStart').value = state.page; $('crRangeEnd').value = state.page; } labelScope(); };
 ['crRangeStart', 'crRangeEnd'].forEach(id => $(id).oninput = labelScope);

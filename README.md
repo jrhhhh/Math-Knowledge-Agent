@@ -1,328 +1,146 @@
-# Math Knowledge Agent
+<div align="center">
+  <img src="frontend/brand-logo.png" alt="Math Agent Logo" width="84" />
+  <h1>Math Agent</h1>
+  <p><strong>面向严肃数学学习、原版教材伴读与证明训练的本地研究型 AI 工作台</strong></p>
+  <p>连接原版 PDF 教材 · 受控符号计算 · 知识图谱 · 定向练习与间隔复习 · Obsidian 知识库</p>
 
-一个面向数学学习的 AI Agent 系统。
+  <p>
+    <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" />
+    <img src="https://img.shields.io/badge/FastAPI-0.110+-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+    <img src="https://img.shields.io/badge/SQLAlchemy-2.0-D71F00?logo=sqlalchemy&logoColor=white" alt="SQLAlchemy 2.0" />
+    <img src="https://img.shields.io/badge/Pydantic-v2-E92063?logo=pydantic&logoColor=white" alt="Pydantic v2" />
+    <img src="https://img.shields.io/badge/SQLite-Local--First-003B57?logo=sqlite&logoColor=white" alt="SQLite" />
+    <img src="https://img.shields.io/badge/DeepSeek-OpenAI%20SDK-4D6BFE" alt="DeepSeek API" />
+    <img src="https://img.shields.io/badge/SymPy%20%26%20NumPy-Scientific-3B5526?logo=sympy&logoColor=white" alt="SymPy and NumPy" />
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/JavaScript-ES6+%20Zero--Build-F7DF1E?logo=javascript&logoColor=black" alt="JavaScript ES6+" />
+    <img src="https://img.shields.io/badge/CSS3-Liquid%20Glass%20UI-1572B6?logo=css3&logoColor=white" alt="CSS3 Liquid Glass" />
+    <img src="https://img.shields.io/badge/MathJax-3-1E40AF" alt="MathJax 3" />
+    <img src="https://img.shields.io/badge/PDF.js-Reader-DC2626" alt="PDF.js" />
+    <img src="https://img.shields.io/badge/Playwright-E2E-2EAD33?logo=playwright&logoColor=white" alt="Playwright" />
+    <img src="https://img.shields.io/badge/Docker%20Compose-Monitoring-2496ED?logo=docker&logoColor=white" alt="Docker Compose" />
+    <img src="https://img.shields.io/badge/Prometheus%20%26%20Grafana-Observability-E6522C?logo=prometheus&logoColor=white" alt="Prometheus and Grafana" />
+    <img src="https://img.shields.io/badge/GitHub%20Actions-CI-2088FF?logo=githubactions&logoColor=white" alt="GitHub Actions CI" />
+  </p>
 
-目标是构建一个能够：
+  <p>
+    <a href="#为什么选择-math-agent">核心理念</a> ·
+    <a href="#技术栈与工程能力全景">技术栈总览</a> ·
+    <a href="#学习与知识沉淀闭环">学习闭环</a> ·
+    <a href="#六大核心工作区">核心工作区</a> ·
+    <a href="#快速开始">快速开始</a> ·
+    <a href="#测试验证与监控部署">测试与监控</a> ·
+    <a href="#专题文档索引">专题文档</a>
+  </p>
+</div>
 
-- 保存数学题目与解答
-- 建立知识点之间的网络关系
-- 自动分析题目涉及的数学概念
-- 辅助理解定义、定理与证明过程
+---
 
-的智能数学学习助手。
+## 为什么选择 Math Agent？
 
+通用 AI 聊天工具擅长快速生成流畅文本，却容易在严肃数学学习中暴露四个痛点：**幻觉公式难溯源、长推导丢失前提、把“回答写得全”误判成“证明已正确”、以及知识无法沉淀为可复习体系**。Math Agent 围绕“可核验、可溯源、可长期积累”重新设计了完整工作台：
 
-## 近期功能与入口
+- **证据严格分级**：明确区分「已审核教材出处 `[S#]`」、「受控精确计算证据」、「模型推导讲解」与「人工审核掌握度」；系统始终标注“完整度 ≠ 数学正确率”，未审核作答绝不自动计入掌握。
+- **长链路推导不丢前提**：内置 **5 栏结构化对话记忆**（定义与假设 / 符号约定 / 已证引理 / 待解疑问 / 已否定路径）与 **12k–14k 动态字符预算**，并支持将知识点、教材片段、学习笔记显式钉选为本轮上下文。
+- **原版 PDF 页码级溯源生长**：伴读讨论、个人笔记与候选知识图谱均保留 PDF 页码与 `SHA-256` 原文快照；图谱候选需经校验与审核后幂等入库，已纠正回答可标记撤回并自动排除出后续上下文。
+- **本地优先与知识主权（Local-First）**：所有对话、教材、图谱与练习记录均保存在本地 SQLite；支持一键将已保存的知识图谱与笔记打包为双向链接 Markdown ZIP 导入 Obsidian。
 
-| 入口 | 可以做什么 |
-| --- | --- |
-| 图谱 | 从学科进入主题和局部知识网络，通过面包屑返回。也可搜索已保存的知识点、打开关系网络和知识卡片。[图谱交互与性能记录](docs/graph-performance.md) |
-| 知识卡片 → 进入学习工作台 | 查看知识说明、关联知识、教材片段、笔记和最近讨论。显式选用教材片段后，可把问题及上下文填入学习对话，或预填习题目标和笔记草稿。[工作台使用与实测](docs/concept-workbench.md) |
-| 实验 | 数学分析包含导数、积分、级数和二元函数实验。高等代数包含矩阵变换、方程组、二次型、SVD 和矩阵迭代。计算由本地后端执行，有限采样图和数值近似用于观察。[实验清单与接口](docs/math-lab-exploration.md) · [级数与曲面说明](docs/series-surface-lab.md) |
-| 图谱／学习笔记 → 导出到 Obsidian | 选择知识图谱、学习笔记或两者，下载 Markdown ZIP。[打开导出的 Obsidian 仓库](#在-obsidian-浏览知识库) |
+---
 
-## Project Status
+## 技术栈与工程能力全景
 
-Current Version: v0.6
+> 本表汇总项目**实际落地使用**的技术栈与工程实践，便于快速了解系统实现深度与技术选型。
 
-已完成：
+| 技术领域 | 使用工具与框架 | 项目工程落地与实践 |
+| --- | --- | --- |
+| **后端与数据架构** | `Python 3.12`、`FastAPI`、`SQLAlchemy 2.0`、`Pydantic v2`、`SQLite`、`Uvicorn`、`SSE (StreamingResponse)` | 模块化 REST + 流式 API 设计；`schema_versions` 无损增量数据库迁移（v13）；本地 `SQLite` 多实体关系建模与管理接口 `X-Admin-Key` 鉴权 |
+| **AI Agent 与大模型工程** | `OpenAI Python SDK`、`DeepSeek API`（主备双模型容灾）、`RAG 检索增强`、受控白名单 Agent 规划器、`Prompt Engineering`、`Circuit Breaker`、持久化重试队列 | 流式 `reasoning` 深度思考链与断连取消；主备模型降级与本地兜底；5 栏结构化记忆与上下文钉选；LaTeX 安全的标记分段输出与 JSON 修复重试；单并发指数退避重试队列 |
+| **符号计算与文档解析** | `SymPy`、`NumPy`、`pypdf`、自研精确有理数与多项式微积分/恒等式引擎、`Lean` 定理模板核验、`multiprocessing`、`SHA-256` | 受限范围精确求导/定积分/全系数恒等式判定（禁止执行任意代码）；子进程隔离执行科学计算；PDF 逐页提取、扫描页空页检测与原文内容哈希快照校验 |
+| **前端交互与数据可视化** | `JavaScript (ES6+ Modules)`、`HTML5`、`CSS3`（Custom Properties / Grid / Flexbox）、`SVG` 星系图谱引擎、`Mozilla PDF.js`、`MathJax 3`、`Fetch ReadableStream`、`AbortController`、`ResizeObserver`、`ARIA` | 零构建工具桌面级交互工作台；`Blue Liquid Glass` 浅色冰川 / 深海蓝玻双主题设计系统；分层星系图谱与右侧停靠检查器抽屉；移动端响应式底部抽屉与无障碍支持 |
+| **自动化测试与 AI 评测** | `Python unittest`（239+ 单元测试）、`Node.js Test Runner (node:test)`、`Playwright (Headless Chromium)`、`Bash Smoke Test` | 隔离测试库（`MATH_AGENT_DB_PATH`）全量契约与回归测试；浏览器 E2E 冒烟检查 MathJax 渲染与核心交互；内置 54 道人工审核基准题集与四维一致性评测脚本 |
+| **DevOps、容器化与可观测性** | `Git`、`GitHub Actions CI/CD`、`Docker`、`Docker Compose`、`Prometheus`、`PromQL / promtool`、`Grafana Dashboard`、`Bash` 运维脚本、`Rotating Logging` | 每次 push/PR 自动执行编译、单测、备份/恢复演练、告警规则校验与 Playwright 冒烟；容器化监控栈抓取 `/ai/metrics`；在线热备、`PRAGMA integrity_check` 与两阶段完整性修复 |
 
-- [x] FastAPI 后端框架
-- [x] SQLite 数据库存储
-- [x] SQLAlchemy ORM
-- [x] 数学知识点模型（Concept）
-- [x] 数学题目模型（Problem）
-- [x] 题目创建与查询 API
-- [x] AI 数学问答与证明辅助
-- [x] 知识图谱关系检索
-- [x] AI 按问题生成相关知识图谱
-- [x] 根据当前完整聊天上下文生成相关知识图谱
-- [x] 候选图谱校验、缓存与幂等入库
-- [x] AI 图谱快速校验与服务异常时的本地结构校验降级
-- [x] 知识点别名归一化
-- [x] 产品化前端展示页
+---
 
+## 学习与知识沉淀闭环
 
-正在开发：
+```mermaid
+flowchart LR
+    A["导入 PDF 教材<br/>与批量校对队列"] --> B["原文对照伴读<br/>跨页检索 / 参考篮"]
+    B --> C["多轮深度追问<br/>记忆锚点 / 证明审查 / 受控计算"]
+    C --> D["待审核候选图谱<br/>与证据快照笔记"]
+    D --> E["定向生成习题<br/>人工核对入库"]
+    E --> F["作答提交 / 辅助检查<br/>人工审核首错与修订"]
+    F --> G["1/3/7/14/30 天<br/>间隔重测与掌握度更新"]
+    G --> H["导出 Obsidian<br/>双向链接 Markdown 仓库"]
+```
 
-- [x] Problem 与 Concept 知识关联
-- [x] 数学知识图谱
-- [x] AI 自动提取知识点
-- [x] 智能证明分析
-- [x] 分步证明分析
-- [x] 证明审查服务异常时的本地结构审查降级
-- [x] 历史对话恢复回答、证据、Agent 过程与反馈上下文
-- [ ] 个性化学习路径
+---
 
-### Hardy 数学分析教材伴读进度
+## 六大核心工作区
 
-正在使用 Hardy 的 *A Course of Pure Mathematics*（第三版）逐小节验证教材伴读与知识图谱工作流。截至 2026-10-19，[小节进度清单](docs/hardy-section-inventory.json)收录原书 237 节；按用户确认的“实变量一元微积分”范围，166 节（含 §164 中的实值部分）已有保存的图谱记录。实数构造、复变量、多元等内容按清单单独标明，不计入该目标。保存状态不等于所有公式、关系和数学结论均经语义验证；若模型服务降级为本地结构检查，会明确标注。章节边界、核页过程、证据缺口及产品问题见[逐节实测记录](docs/hardy-product-audit.md)，第一章综合练习另见[逐题索引](docs/hardy-chapter1-exercises.json)。
+| 工作区 | 导航入口 | 核心能力与交互亮点 |
+| --- | --- | --- |
+| **数学对话工作台** | `学习` | 支持「讲解题目 / 给我提示 / 检查解答」三模式；SSE 流式阶段进度条与可折叠深度思考推理链；行内编辑重发、重新生成与真流式取消；**5 栏结构化记忆锚点**、概念/教材/笔记三合一**钉选弹窗**、未校对草稿开关与上下文预算条；内置精确微积分、恒等式、有限反例搜索与登记 Lean 模板预检。 |
+| **教材伴读工作台** | `教材伴读` | `PDF.js` 原页对照阅读（目录/书签/缩放/文字层选择），切书隔离并自动恢复进度；右栏升级为 **`伴读对话 / 练习草稿` 双分页 + `宽栏` 专注切换**；支持跨页多词全文检索与**跨页参考篮**（最多 12 段）；**LaTeX 安全的练习草稿生成**与实时公式预览；支持将错误回答「标记为已纠正」并排除出后续上下文与图谱输入。 |
+| **宇宙级知识图谱** | `图谱` | 支持「学科 → 主题 → 局部网络」逐层星系钻取、AI 主题细分与全屏缩放探索；点击节点打开**右侧停靠检查器抽屉**（移动端自动切为底部抽屉），提供 `概览 / 出处 / 路径与练习 / 关系编辑` 四分页；支持**节点选中锁定高亮**、前进后退面包屑、**双概念固定对比**、直接修改/反转/删除关系，以及 **`＋ 加入对话上下文`**（不覆盖草稿）。 |
+| **数学交互实验室** | `实验` | 数学分析覆盖导数切线、黎曼积分、级数部分和与可旋转三维二元曲面；高等代数覆盖矩阵变换、线性方程组、二次型、SVD 与分解迭代。所有计算由后端 `SymPy` / `NumPy` 实时执行，支持带着当前实验参数一键回到对话继续提问。 |
+| **定向练习与间隔复习** | `练习` | 支持按知识点、难度、题数与训练目标（理解定义 / 辨析反例 / 练习证明）生成辅助习题草稿并收藏至习题本；打通**作答记录 → 模型结构辅助检查 → 人工审核（首错步骤/错误类型/反馈）→ 修订重交 → `1/3/7/14/30` 天间隔复习队列**，侧栏实时显示待复习徽章。 |
+| **笔记资料与导出** | `笔记资料` | 学习笔记保留保存时的原始回答与证据快照，支持课程/关键词/收藏/归档筛选与 Markdown 导出；教材资料页提供**审核进度条、筛选分页校对队列、批量批准/拒绝（自动跳过空扫描页）与修订记录恢复**；支持将已保存图谱与笔记一键打包导出 Obsidian ZIP。 |
 
-教材伴读现在允许将已纠正的回答从后续问答与图谱输入中排除。新生成的教材图谱须逐节点、逐关系绑定原 PDF 页码和原文摘录，未完成审核时不能保存；审核时可移除无法确认的关系。图谱候选支持取消与恢复，阅读失败提供分阶段提示和重试入口。旧版已保存候选不会自动补齐原页证据，仍需单独复核。伴读对话和知识库数据保存在本地 SQLite 数据库，不随代码提交上传。
+---
 
+## 系统架构与项目目录
 
-## Architecture
-
-当前架构：
-Math-Agent
-Backend
-- `GET /ai/health`：查看 DeepSeek 调用成功率、重试次数和最近失败原因
-后台重试队列采用单并发和 1.5 秒最小请求间隔，降低触发 DeepSeek 限流的概率；用户当前请求使用高优先级，失败任务重新触发使用普通优先级。
-前端 `/ask` 请求支持手动取消，并设置 90 秒客户端超时；后端调用仍有独立超时保护。答案缓存绑定知识库版本，候选图谱保存后会自动失效旧缓存。
-缓存管理接口：`GET /ai/cache` 查看命中率，`DELETE /ai/cache` 清空全部答案缓存，`DELETE /ai/cache/{question}` 仅失效指定问题。
-AI 错误响应包含 `error_code`：`timeout`、`rate_limit`、`network`、`server_error`、`invalid_response` 或 `unknown`，便于前端展示针对性提示和后续监控。
-`/ai/health` 还返回平均响应耗时、平均首 token 耗时，以及 `primary_model_configured`、`primary_model`、`primary_base_url`、`primary_timeout_seconds`、`request_budget_seconds`、`model_circuit` 和 `providers`，用于区分密钥未配置、供应商网络错误、模型错误和熔断状态；不会返回任何 API 密钥。`providers.primary/backup` 会记录最近成功或失败时间及最后错误。
-前端知识图谱区域会展示这些指标，并每 30 秒自动刷新。
-首 token 超过 3 秒或平均响应超过 20 秒时，监控面板会显示慢请求告警。
-每次问答响应都包含 `request_id`，后端耗时日志使用同一 ID，便于端到端排查。
-`GET /ai/tasks/{request_id}` 可查询问答实时状态和最终日志；状态包括 `queued`、`retrieving`、`generating`、`degraded`、`succeeded`、`failed`、`cancelled`，适合前端在流式连接中断后恢复展示。状态和最终结果快照同时持久化到 `ai_task_statuses`，后端重启或页面刷新后仍可查询阶段，并恢复答案、知识点和知识图谱。
-`GET /ai/tasks?status=...&offset=...&limit=...` 支持任务历史分页；管理员可调用 `POST /ai/tasks/cleanup?older_than_days=30` 清理保留期以前的已结束任务，不会删除进行中的任务。
-SQLite 默认固定存储在 `backend/math_agent.db`，不再随启动目录变化；如需存到其他持久化卷，可在启动后端和执行备份脚本前设置 `MATH_AGENT_DB_PATH=/absolute/path/math-agent.db`。应用、备份、恢复演练会使用同一个数据库路径。
-`GET /ai/requests/{request_id}` 可查询本地请求成功记录、耗时和错误信息；`GET /ai/requests` 支持按 `status`、`since`、`until` 筛选最近日志，`GET /ai/requests/export` 可导出 CSV（最多 5000 条），便于分析慢请求趋势。
-
-可选备用模型：设置 `MATH_AGENT_BACKUP_API_KEY`、`MATH_AGENT_BACKUP_BASE_URL` 和可选的 `MATH_AGENT_BACKUP_MODEL`（OpenAI 兼容接口）。主模型失败后会优先切换备用模型，再进入本地兜底；是否配置可通过 `/ai/health` 的 `backup_model_configured` 查看。
-主模型可通过 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL` 和 `DEEPSEEK_TIMEOUT_SECONDS` 配置；其中后三项分别默认为 `https://api.deepseek.com`、`deepseek-flash`（当前对应 DeepSeek-V4.1-Flash-1017）和 `20` 秒。修改环境变量后需重启后端进程。
-单次问答总生成预算默认是 85 秒，可通过 `MATH_AGENT_REQUEST_BUDGET_SECONDS` 调整；主模型、备用模型和延长生成会共享这段预算，超出后自动进入本地兜底。`/ask` 返回 `generation_elapsed_seconds` 和 `degradation` 便于定位降级过程。
-流式 `/ai/ask-stream` 在客户端断开后会设置取消信号，并在检索、生成和入库前检查；正在进行的供应商网络调用无法被 SDK 强制打断，但返回后不会继续写入答案记录，数据库会话会等工作线程结束后再关闭。
-管理写操作可设置 `MATH_AGENT_ADMIN_KEY`；配置后，答案复核和审计归档接口必须携带请求头 `X-Admin-Key: <密钥>`，未配置时保持本地开发兼容。
-可选安全告警 Webhook：设置 `MATH_AGENT_ALERT_WEBHOOK` 后，管理员携带 Bearer token 调用 `POST /ai/security-alerts/notify` 才会发送当前高危告警；系统不会在后台自动向外部地址发送数据。
-日志默认写入 `backend/math_agent.log`，单文件 5 MB、保留 3 个轮转文件；可通过 `MATH_AGENT_LOG_FILE` 和 `MATH_AGENT_LOG_LEVEL` 调整路径与级别。安全事件仍同步写入 SQLite。
-本地模板变更可通过 `GET /local-templates/{template_id}/events` 查询审计记录。
-匿名样本默认不自动删除，可由管理员调用 `DELETE /local-templates/samples?retention_days=90` 清理过期哈希样本。
-
-启动前后端后，可运行 `./scripts/smoke_test.sh` 做无写入回归检查；也可通过 `API_URL`、`WEB_URL` 环境变量指定服务地址。
-
-GitHub Actions 会在 push 和 pull request 时自动执行编译、后端测试、前端语法检查和 smoke test。
-后端契约测试通过 `MATH_AGENT_DISABLE_RETRY_WORKER=1` 禁止启动真实重试线程，避免测试退出时等待供应商任务；生产启动不设置该变量，仍会恢复持久化的后台任务。
-可选监控部署：`docker compose -f docker-compose.monitoring.yml up --build` 会启动后端、Prometheus（9090）和 Grafana（3000）；Prometheus 抓取 `/ai/metrics` 并加载告警规则，Grafana 自动加载 Dashboard，本地直接运行方式不受影响。
-数据库备份：执行 `./scripts/backup_db.sh` 使用 SQLite 在线备份生成 `backups/math_agent-时间.db`，默认保留 14 天（可用 `MATH_AGENT_BACKUP_RETENTION_DAYS` 调整）；可用 `./scripts/check_backup.sh backups/xxx.db` 做无写入完整性检查。恢复前请停止后端，执行 `./scripts/restore_db.sh backups/xxx.db`，脚本会先执行 `PRAGMA integrity_check`。可用 cron 每日执行，例如 `0 3 * * * cd /path/to/Math-Agent && ./scripts/backup_db.sh >> /tmp/math-agent-backup.log 2>&1`。
-启动迁移会在 `schema_versions` 表记录当前版本，并以增量方式补齐旧数据库字段；不会重建或删除已有数据。
-只读数据巡检接口：`GET /maintenance/integrity` 检查孤立题目关联、孤立关系端点、重复关系和重复概念名称，不会自动修改数据。
-修复前预览接口：`GET /maintenance/integrity/repair-preview` 列出可疑记录和建议动作，仍然只读。
-管理员先调用 `POST /maintenance/integrity/repair/prepare` 获取 10 分钟一次性确认令牌，再调用 `POST /maintenance/integrity/repair` 并携带令牌和同一组记录 ID；接口会先生成 `math_agent-before-repair-时间.db` 备份，再执行精确删除。
-可用 `./scripts/rehearse_restore.sh backups/xxx.db` 做恢复演练；它只恢复到临时目录并检查关键表，不会覆盖生产数据库。
-无人值守任务可执行 `./scripts/backup_and_alert.sh`：成功时完成备份、完整性检查和恢复演练；失败时写入日志并在配置 `MATH_AGENT_ALERT_WEBHOOK` 时发送告警。
-该脚本同时写入 `backups/backup-status.json`（可用 `MATH_AGENT_BACKUP_STATUS_FILE` 调整），后端可通过 `GET /maintenance/backup-status` 区分自动任务状态。
-运维控制台也提供管理员保护的 `POST /maintenance/backup` 手动备份和 `GET /maintenance/backups` 备份列表接口；网页不会直接执行恢复。
-Prometheus 指标还包含备份成功/失败次数及最后备份时间戳，可据此配置备份失败或长期未备份告警。
-CI 会同时模拟无效数据库路径，验证自动备份失败状态文件能够生成并返回失败码。
-CI 启动服务后还会抓取 `/ai/metrics`，检查关键指标和备份告警规则名称存在。
-管理员也可调用 `POST /maintenance/backup-alert/notify` 将已记录的备份失败发送到 `MATH_AGENT_ALERT_WEBHOOK`。
-默认告警规则已包含 `MathAgentBackupFailed`（1 小时内备份失败）和 `MathAgentBackupStale`（超过 24 小时未备份）。
-CI 还会使用无头 Chromium 检查公式测试页的 MathJax 实际渲染结果。
-- `POST /ai/retry-queue`：将失败的相关图谱请求加入后台重试队列
-- `GET /ai/retry-queue/{job_id}`：查询后台重试任务状态和结果
-- `GET /ai/retry-queue`：查看最近后台重试任务
-- `POST /ai/retry-queue/{job_id}/retry`：重新触发已结束的失败或成功任务
-- `POST /ai/retry-queue/{job_id}/cancel`：取消尚未结束的后台重试任务
-重试任务持久化在 SQLite；服务重启时会自动恢复 queued、running 和 retrying 状态的任务。
-重试间隔采用指数退避，默认从 1.5 秒开始并封顶 30 秒，可通过 `MATH_AGENT_RETRY_BACKOFF_MAX_SECONDS` 调整；达到最大尝试次数后任务进入 `failed`，可通过任务详情或重试队列重新触发。
-`GET /ai/retry-alerts` 还返回最近窗口的每小时失败趋势和当前进程中主/备用模型的成功、失败及失败率；前端告警面板会同步展示这些统计。
-`GET /ai/ops-dashboard?window_minutes=60` 汇总窗口内回答数量、平均质量、平均耗时、来源分布、供应商失败率和整体健康状态，前端运营总览每 30 秒刷新。
-`GET /ai/ops-dashboard/export?window_minutes=60` 导出同一窗口的 CSV；前端支持 1 小时、6 小时、24 小时和 7 天范围切换。
-│
-├── FastAPI
-│
-├── SQLAlchemy
-│
-├── SQLite
-│
-├── Models
-│   ├── Concept
-│   └── Problem
-│
-└── API
-    ├── Concepts
-    └── Problems
-
-
-未来目标：
-             LLM
-              |
-              |
-    Problem ---- Knowledge Graph
-              |
-              |
-         Concepts
-              |
-              |
-      Learning Assistant
-
-
-## Features
-
-### Problem Management
-
-支持保存：
-
-- 题目标题
-- 题目内容
-- 解答过程
-- 难度等级
-- 创建时间
-
-
-### Knowledge Management
-
-当前支持：
-
-- 定义、定理、性质和方法分类
-- prerequisite、uses、supports、property_of 等关系
-- 关系方向与冲突校验
-- 知识网络可视化
-
-### Frontend
-
-`frontend/` 是一个无需构建工具的产品展示界面，包含：
-
-- 数学问题输入与 AI 回答
-- AI 回答与对话消息支持 Markdown 标题、列表、代码片段及行内/独立数学公式；MathJax 完成编译后显示排版结果，加载或编译失败时可展开查看原始内容；反引号包裹的常见数学表达式也会转换为公式
-- 相关知识点展示
-- 知识图谱可视化
-- 分步证明审查与错误定位
-- MathJax 数学公式排版
-- 可持续追问的会话工作台：保存消息、自动压缩旧上下文并恢复历史对话
-- 响应式布局与移动端适配
-- motion-first 视觉层：滚动进度、指针响应背景轨迹、渐进式内容揭示和 reduced-motion 兼容
-- 知识点检索集中在「图谱」页；「笔记与资料」提供学习笔记和教材资料
-- 知识图谱节点知识卡片：点击节点打开可拖动浮层，不会跳转到对话区域
-- 对话历史只展示已有消息的对话；空对话不会出现在历史列表
-- 切换历史对话时恢复最近回答的教材出处、受控验证证据、Agent 过程、相关概念、图谱和反馈上下文
-- 工作台提供独立的“运行 Agent 步骤”入口，可直接观察受限 Agent 的多步轨迹、工具证据与失败原因，不必触发完整问答生成
-
-### AI API
-
-- `POST /ai/ask`：数学问答、知识点检索和历史题推荐
-- `/ai/ask` 可选 `agent_mode=true`：先执行受限工具预检，再将工具证据交给回答生成；默认关闭以保持旧客户端行为
-- `POST /conversations`、`GET /conversations`：创建及查询本地持久化对话
-- `GET/PATCH/DELETE /conversations/{conversation_id}`：恢复、命名或删除对话
-- `POST /conversations/{conversation_id}/messages/stream`：按会话上下文流式生成下一轮数学回答
-- `POST /ai/proof-analyze`：分步检查证明、缺失条件和逻辑错误；外部模型不可用时返回 `review_source=local_rule_fallback` 的本地结构审查，不会将其表述为数学正确性验证
-- `POST /ai/tools/exact-arithmetic`：在受限整数与有理数表达式范围内执行可复现的精确计算；自然语言中的常见算式会自动提取，且不执行任意代码
-- `POST /ai/tools/exact-calculus`：对次数不超过 12 的单变量多项式做精确求导或有理数边界定积分；不支持变量分母、超越函数或任意代码
-- `POST /ai/tools/polynomial-identity`：比较有理数系数单变量多项式的全部系数，返回恒等性及差多项式；不使用有限点代入推断恒等。独立 Agent 支持“验证多项式恒等式 (x+1)^2 = x²+2x+1”。
-- `GET /ai/tools/capabilities`：探测 Lean、SageMath、SymPy、OSQP 和 CVXPY 的运行时可用性；可用不等于结论已验证
-- `POST /ai/tools/lean-check`：仅验证登记的固定 Lean theorem 模板，并返回 `formally_verified` 或明确失败状态
-- `POST /ai/tools/counterexample-search`：在给定整数区间逐点搜索等式反例；未找到反例不等于证明恒等成立
-- `POST /ai/agent/plan`：在受限动作白名单内规划下一步行动；规划器只选择动作，不直接执行工具
-- `POST /ai/agent/step`：规划并执行一个白名单动作；当前接入知识检索、待验证证明草稿、精确计算、有限反例搜索、登记 Lean 模板检查、证明审查与一次修订闭环，并能明确请求补充条件
-- `POST /ai/agent/run`：运行最多 8 步的受控智能体循环；证明任务按检索、草拟、审查推进，计算和反例任务按工具证据停止，保存每步行动、证据和终止状态
-- `POST /ai/agent/{request_id}/resume`：补充等待澄清任务列出的缺失参数，继续同一任务并保留历史步骤及剩余预算；数据库原子认领避免重复恢复。页面支持补充参数表单与刷新后读取待补充任务，不支持运行中任务自动续跑。
-- `GET/POST /ai/tasks/{request_id}/claims`：读取或创建未验证命题及同任务依赖；`POST /ai/tasks/{request_id}/claims/{claim_id}/retract` 撤回前提并将依赖结论、任务标记为待复核，保留历史工具证据。当前不自动提取命题，也不将用户声明视为数学证明。
-
-本批验收：后端 153 项测试通过；真实浏览器测试了多项式求导、定积分、恒等式检查以及刷新后补充积分上下限继续原任务。精确工具只覆盖声明的多项式范围，三角函数等输入会明确报告范围不足。执行时间预算仅在动作之间检查，不是正在执行调用的硬超时；证明模型超时、一般函数与矩阵工具、完整人工评测仍属后续工作，详见 [优化路线](docs/agent-evolution-roadmap.md)。
-
-- `GET /ai/answers/{answer_id}/evidence`：读取回答关联的结构检查和教材来源证据；结构检查不会被解释为数学正确性
-- `GET /ai/tasks/{request_id}/events`：读取问答任务的追加式状态事件和终止前行动轨迹；任务同时保存目标、终止原因和证据摘要
-- `GET/POST/PATCH /ai/tasks/{request_id}/subgoals`：读取、创建或更新任务子目标，保存状态、依赖关系和来源
-- `GET /ai/tasks/{request_id}/verification-reports`：读取任务的独立验证报告
-- `GET /ai/tasks/{request_id}/failed-paths`：读取任务失败动作及原因
-- `POST /ai/related-graph`：由 AI 根据问题或完整聊天上下文生成候选知识图谱；相同输入 24 小时内复用缓存
-- `GET /ai/graph-candidates`：分页查看候选图谱，可按状态筛选
-- `GET /ai/graph-candidates/stats`：查看各审核状态的候选数量
-- `POST /ai/graph-candidates/batch-validate`：批量执行候选图谱校验，单条失败不影响其他记录
-- `POST /ai/graph-candidates/batch-save-preview`：预览批量保存将新增、替换和跳过的内容
-- `POST /ai/graph-candidates/batch-save`：批量幂等保存已通过校验的候选图谱
-- `GET /ai/graph-candidates/{candidate_id}`：查看候选图谱及校验状态
-- `GET /ai/graph-candidates/{candidate_id}/events`：查看候选图谱生成、编辑、校验和保存时间线
-- `PUT /ai/graph-candidates/{candidate_id}`：审核者修改候选图谱；修改后自动回到 `pending`
-- `POST /ai/graph-candidates/{candidate_id}/validate`：执行格式和数学语义校验
-- `POST /ai/graph-candidates/{candidate_id}/save`：将通过校验的概念和关系幂等写入知识库
-- `GET /concepts/graph`：获取知识图谱节点和关系
-- `POST /concepts/`：创建知识点；相同名称和领域会幂等复用已有记录，避免重复节点
-- `GET /concepts/search?q=...&limit=12`：查询已持久化的知识点，不触发模型生成
-- `GET /concepts/{concept_id}/network`：加载指定知识点及其直接关联网络
-- `POST /concepts/{concept_id}/aliases`：为已有知识点添加别名
-- `GET /concepts/{concept_id}/learning-path`：按前置关系生成“基础 → 当前目标”的学习路径，并检测关系环
-- `GET /concepts/learning-progress`：读取本地学习档案的掌握状态、完成比例和下一步建议
-- `POST /knowledge/documents`：导入带课程、章节、来源地址和页码片段的可审核知识文档
-- `GET /knowledge/documents`：按课程查看已导入文档
-- `GET /knowledge/chunks/search`：按课程、章节、片段类型和关键词分页检索原文片段
-- `GET /knowledge/concepts/{concept_id}/sources`：查看知识点关联的真实教材片段和页码
-
-可用 `python3 scripts/import_pdf_pages.py <PDF> --pages 14-16 --title ... --course ... --chapter ... --review-status approved` 导入经过人工核对的页码。导入脚本只保存选定片段和绝对来源路径，不会把原始 PDF 提交到仓库；未人工核对的内容应使用默认 `draft` 状态。
-
-首个章节的人工审核练习可用 `PYTHONPATH=backend backend/.venv/bin/python scripts/seed_chapter1.py` 幂等导入；它会创建 4 道证明方法练习，并将每道题关联到第 16 页的教材片段。
-- `PUT /concepts/{concept_id}/learning-progress`：持久化单个知识点的 `learning` / `completed` 状态
-- `POST /problems/{problem_id}/attempts`：记录学生作答；新作答默认是 `unverified`，不会直接计入掌握
-- `GET /problems/{problem_id}/attempts`：读取该题的作答与重测历史
-- `PUT /problems/attempts/{attempt_id}/review`：由审核流程写入 `correct` / `partially_correct` / `incorrect`、错误类型和针对性反馈
-
-独立 Agent 入口可直接处理如“求定积分 `x²`，`x` 从 0 到 1”或“求导 `x³ + 2x`”的单变量多项式微积分题。定积分输出精确有理数值和原函数，求导输出精确导函数；这属于受限符号计算证据，不等于形式化证明，也不覆盖一般函数、极限或不定积分。
-
-练习审核不会把所有提交都当成掌握证据：只有 `correct` 且 `independent=yes` 的作答会自动将关联知识点置为 `completed`；提示后完成或部分正确会保持 `learning`，错误作答会返回关联前置知识点作为补救建议。未审核的作答始终保持 `unverified`。
-
-`/ai/ask` 已采用本地知识点优先检索，并使用知识点综合分数排序历史题，减少不必要的 LLM 调用。回答上的“完整度”只表示条件、推理、结论和公式等结构信号是否齐全；在建立人工审核题集和数学正确性评估器前，界面会明确标注“数学正确性未验证”，不会把完整度伪装成正确率。
-
-仓库中的 `data/answer_benchmark.chapter1.json` 是第 1 章的人工审核基准题集，目前包含 54 道覆盖直接证明、逆反命题、反证法、归纳法、反例、缺失条件、连续追问、错误诊断和引用的代表案例。运行 `python3 scripts/validate_answer_benchmark.py` 可检查题目 ID、评分维度和审核标签结构；该脚本只验证基准数据完整性，不会把模型互评冒充数学证明。
-
-人工审核结果应单独保存为 JSON（每条记录包含 `id` 和 `labels.conclusion/conditions/reasoning/citations`），可运行 `python3 scripts/benchmark_report.py --results path/to/review-results.json` 生成覆盖率和四个维度的一致率。未提供人工结果时，脚本只报告题目数量，不输出任何“正确率”。
-
-要对正在运行的本地服务生成可复现的原始回答基线，可执行 `python3 scripts/run_answer_benchmark.py --limit 5` 先跑 5 道题，完整运行时省略 `--limit`。默认请求 `/ai/ask`；增加 `--mode agent-run` 可采集受控多步循环结果。结果写入被 Git 忽略的 `evaluation/runs/<UTC时间>/`，包含基准文件 SHA-256、运行配置、逐题原始响应和耗时；该脚本不自动判定数学正确性，需另行人工审核。
-
-会话工作台会把每一轮用户问题、AI 回答与相关知识点写入 SQLite。每次新提问时，后端结合最近 8 条消息和压缩后的早期摘要构建上下文；因此可直接追问“继续第二步”或“换一种证明”，同时避免把无上限的完整历史持续发送给模型。现有 `/ai/ask` 接口仍保留，方便旧客户端继续使用。
-
-图谱面板中的“查询已有知识点”可以直接检索 SQLite 中已经保存的知识网络；选择结果后会加载该节点及其关系，不会再次调用 AI。问答反馈也已收紧为与回答面板一致的轻量控件，避免占用大块屏幕空间。
-
-相关图谱的典型流程：
+```mermaid
+flowchart TB
+    User["用户 · 桌面端 / 移动端"] --> FE["零构建前端工作台<br/>HTML5 · CSS3 Liquid Glass · ES6+ · PDF.js · MathJax 3 · SVG"]
+    FE -->|"REST JSON / SSE"| API["FastAPI + Uvicorn + Pydantic v2"]
+    API --> Core["AI Agent 与上下文引擎<br/>RAG · 5 栏记忆 · 证明审查 · 受控白名单规划"]
+    Core --> Math["受控计算与校验<br/>SymPy · NumPy · 精确多项式 · Lean 模板"]
+    Core --> LLM["DeepSeek / 备模容灾<br/>熔断器 · 指数退避重试队列 · 本地降级"]
+    API --> DB["SQLAlchemy 2.0 + SQLite<br/>schema_versions v13 + 本地 PDF 原稿"]
+    API --> Mon["Prometheus / Grafana / 轮转日志"]
+```
 
 ```text
-问题 → AI 生成候选图谱 → 代码校验 → AI 语义校验 → 显式保存 → 知识库复用
+Math-Agent/
+├── frontend/                     # 零构建前端工作台（HTML5 / CSS3 / ES6+ Modules）
+│   ├── index.html                # 主入口与六大工作区骨架
+│   ├── design-*.css / *.js       # Blue Liquid Glass 双主题系统与交互增强
+│   ├── app.js                    # 对话、记忆锚点、钉选上下文与图谱停靠检查器
+│   ├── course-reader.js          # PDF.js 教材伴读、跨页参考篮与练习草稿双分页
+│   ├── graph-*.js                # 静态 SVG 与分层星系图谱引擎
+│   ├── math-lab*.js              # 数学分析与高等代数交互实验
+│   ├── practice.js / review.js   # 定向练习作答、人工审核与间隔复习队列
+│   ├── textbooks.js / notes.js   # 教材批量校对队列、笔记与 Obsidian 导出
+│   └── tests/                    # Node.js 前端单元测试（node:test）
+├── backend/
+│   ├── app/
+│   │   ├── main.py               # FastAPI 应用装配与启动恢复
+│   │   ├── migrations.py         # SQLite 无损增量迁移（SCHEMA_VERSION = 13）
+│   │   ├── api/                  # 20 个模块化 REST / SSE 路由文件
+│   │   ├── ai/                   # Agent 规划器、RAG、熔断器、重试队列与精确工具
+│   │   └── models/               # 37 个 SQLAlchemy 2.0 数据模型文件
+│   ├── tests/                    # 239+ Python 单元测试（unittest）
+│   └── Dockerfile                # 后端容器构建文件
+├── scripts/                      # 冒烟测试、Playwright E2E、备份恢复与评测脚本
+├── data/                         # 第 1 章 54 题人工审核基准题集
+├── docs/                         # 架构、运维 API 速查、Hardy 教材审计与专题文档
+├── .github/workflows/ci.yml      # GitHub Actions 自动化 CI 流水线
+└── docker-compose.monitoring.yml # 可选 Prometheus + Grafana 监控栈
 ```
 
-前端点击“根据本次对话生成图谱”时，会按时间顺序收集当前聊天框中的全部用户消息和 AI 回复，并将尚未发送的输入框草稿一并作为上下文提交给 `/ai/related-graph`。因此图谱可以综合整段讨论中的定义、追问、例子和推导，而不再只依赖最后一条问题；空对话仍会提示先输入数学问题或知识点。
+---
 
-当当前内容属于已保存对话时，图谱接口会根据 `conversation_id` 从后端读取原始消息（包括未被 MathJax 改写的 LaTeX），并在候选记录中保存 `conversation_id` 与 `source_message_ids`。这为后续显示逐条证据和关系审核提供稳定来源。
+## 快速开始
 
-候选图谱还会在 `graph_evidence` 中记录节点和关系的来源类型、消息 ID、证据摘录及审核状态。直接出现在对话中的内容标为 `conversation`；模型根据上下文推断但没有直接文字依据的内容标为 `ai_inferred`，两者不会混在一起展示。
+### 环境要求
+- **Python 3.11+**（CI 使用 `3.12`）
+- **Node.js 18+**（仅运行前端单测与 Playwright 冒烟时需要；日常使用前端无需构建）
 
-浏览器冒烟测试会先复用同名测试知识点，不会在每次运行时重复创建；CI 服务使用临时 SQLite 数据库，测试数据不会写入个人本地知识库。
-
-候选图谱中的新概念在保存前只作为临时节点展示；保存时会按标准名称和别名去重，并按关系优先级处理冲突。已有数据库不会被首次启动或生成操作删除。
-
-候选图谱校验采用短 JSON prompt，只要求 AI 判断明确的数学关系错误，限制输出长度以缩短响应时间。若 AI 返回空响应或服务端截断，系统会执行本地结构校验（节点、边端点、关系类型和自环）；结构合法时以 `fallback_local` 标记完成校验并继续幂等入库，明显非法的图谱仍会被拒绝。校验失败原因和降级模式会写入候选图谱审计事件。
-
-知识图谱中的节点可点击或使用键盘 Enter/空格打开可拖动的概念卡片。卡片会显示定义、关联知识、证据来源和推荐学习顺序；点击节点不会自动滚动或跳转到对话区域。学习状态只由审核后的独立作答证据更新，状态保存在 SQLite 的 `concept_learning_progress` 表中，重启后端或重新打开页面仍会保留。
-
-“知识库”入口提供本地知识点检索。可按关键词和概念、定理、性质、方法筛选结果；打开知识点后可以加载已有关系网络，或将“请结合知识点继续讲解”的请求带入当前聊天输入框。该面板复用 `/concepts/search` 和 `/concepts/{concept_id}/network`，不会因为搜索而调用模型生成新内容。
-
-启动前端展示页：
-
-```bash
-cd frontend
-python3 -m http.server 5500
-```
-
-浏览器打开：`http://127.0.0.1:5500`
-
-同时启动后端：
-
-```bash
-cd backend
-./.venv/bin/python -m uvicorn app.main:app --reload
-```
-
-
-## Tech Stack
-
-Backend:
-
-- Python
-- FastAPI
-- SQLAlchemy
-- SQLite
-
-
-Development:
-
-- Git
-- GitHub
-- VS Code
-
-
-## Installation
-
-Clone repository:
+### 1. 安装后端依赖并配置环境变量
 
 ```bash
 git clone https://github.com/jrhhhh/Math-Knowledge-Agent.git
@@ -331,95 +149,105 @@ python3 -m venv .venv
 ./.venv/bin/python -m pip install -r requirements.txt
 ```
 
-在 `backend/.env` 配置 `DEEPSEEK_API_KEY`，然后启动后端：
+创建 `backend/.env` 并填入模型密钥（更多可选项见 [运维配置与 API 速查](docs/operations-and-api.md)）：
 
-```bash
-./.venv/bin/python -m uvicorn app.main:app --reload
+```env
+DEEPSEEK_API_KEY=your_api_key_here
+# 可选覆盖：
+# DEEPSEEK_BASE_URL=https://api.deepseek.com
+# DEEPSEEK_MODEL=deepseek-flash
+# DEEPSEEK_TIMEOUT_SECONDS=20
 ```
 
-接口文档位于 [localhost:8000/docs](http://127.0.0.1:8000/docs)。
+### 2. 启动前后端服务
 
-前端另开一个终端启动：
+终端 1 —— 启动后端 API（默认 `http://127.0.0.1:8000`，交互式 OpenAPI 文档位于 `/docs`）：
 
 ```bash
-cd frontend
+cd Math-Knowledge-Agent/backend
+./.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+终端 2 —— 启动零构建前端静态服务：
+
+```bash
+cd Math-Knowledge-Agent/frontend
 python3 -m http.server 5500
 ```
 
-访问：`http://127.0.0.1:5500/index.html`
+浏览器访问：`http://127.0.0.1:5500/index.html`
 
-## Verification
-
-从项目根目录运行前端测试，再进入后端目录检查图谱和数学实验：
+### 3. 可选：导入示例教材与章节练习
 
 ```bash
-node --test frontend/tests/*.cjs
-cd backend
-./.venv/bin/python -m unittest tests.test_graph_workflow tests.test_graph_navigation tests.test_math_lab_explore tests.test_math_lab_extra -v
+# 导入人工核对的教材页码片段（原始 PDF 不会进入 Git）
+python3 scripts/import_pdf_pages.py <PDF路径> --pages 14-16 --title "教材标题" --course "课程名" --chapter "第1章" --review-status approved
+
+# 幂等导入第 1 章 4 道证明方法审核练习
+PYTHONPATH=backend backend/.venv/bin/python scripts/seed_chapter1.py
 ```
-
-运行浏览器冒烟测试（需先启动前后端，并安装 Playwright）：
-
-```bash
-npm install --no-save playwright
-npx playwright install chromium
-node scripts/browser_smoke.mjs
-```
-
-浏览器冒烟脚本覆盖 MathJax、对话历史、知识卡片和部分数学实验。脚本会通过 API 写入测试数据，请连接测试数据库。
-
-## Roadmap
-Phase 1: Backend Foundation
-- Database
-- API
-- Data Models
-Phase 2: Knowledge Graph
-- Concept relationships
-- Problem knowledge mapping
-Phase 3: AI Agent
-- Automatic problem understanding
-- Knowledge extraction
-- Proof explanation
-- Learning recommendation
-Author
-jrhhhh
 
 ---
 
+## 测试验证与监控部署
 
-## 学习工作台升级（2026-10-11）
+为避免测试数据污染个人本地知识库，运行后端测试时建议指定临时 SQLite 路径：
 
-已增加讲解/提示/检查解答分区、逐步来源与工具依据、作答修订与间隔复习、知识路径、笔记、教材 PDF 导入与校对、数学交互实验和可追溯学习统计。图谱支持展开到宇宙视图、拖动、缩放与显示全部；站点保持蓝白液态玻璃主题，统一图标、卡片和响应式布局。实验区所有下拉框的箭头统一向内留出 18px。
+```bash
+# 后端全量单元测试（239+ 用例）
+cd backend
+rm -f /tmp/math-agent-unittest.db
+MATH_AGENT_DB_PATH=/tmp/math-agent-unittest.db MATH_AGENT_DISABLE_RETRY_WORKER=1 \
+  ./.venv/bin/python -m unittest discover -s tests -q
 
-“笔记”页默认选择“全部笔记”，同时列出当前与已归档的笔记，并标出收藏、归档状态及总数/筛选结果数。可按课程、关键词和状态筛选；“收藏”也包含已归档的收藏笔记。笔记原有的编辑、归档恢复、导出 Markdown 和返回教材原页入口继续可用。
+# 前端语法检查与单元测试（项目根目录）
+cd ..
+node --check frontend/app.js frontend/course-reader.js frontend/graph-renderer.js \
+  frontend/graph-galaxy.js frontend/graph-explorer.js frontend/practice.js frontend/review.js
+node --test frontend/tests/*.cjs
 
-“知识库”中的教材校对区优先展示 PDF 原页：原页排在校对控件前，并占满阅读区宽度；原页高度随视口扩大，文字提取与审核控件移至下方。内嵌 PDF 会请求收起导航侧栏，实际显示仍取决于浏览器内置 PDF 阅读器；仍可使用“打开原稿”在独立标签页阅读。
+# 前后端无写入接口冒烟检查
+WEB_URL=http://127.0.0.1:5500 ./scripts/smoke_test.sh
 
-完整验收证据、运行命令与能力边界见 [产品升级交付记录](docs/product-upgrade-validation.md)。教材伴读的技术路线见 [可行性分析](docs/textbook-copilot-feasibility.md)，该分析本身不表示伴读功能已经交付。浏览器截图、验收数据库和上传的教材属于本地资料，不进入版本库。
+# Playwright 浏览器 E2E 冒烟检查（需先启动前后端并连接测试库）
+npm install --no-save playwright && npx playwright install chromium
+node scripts/browser_smoke.mjs
+```
 
+### 工程可靠性与监控栈（可选）
 
-## 教材伴读（2026-10-11）
+- **高可用与降级**：支持主备双模型切换、熔断器、流式断连取消、持久化后台重试队列与本地结构降级。
+- **备份与自愈**：提供 [backup_db.sh](scripts/backup_db.sh)、恢复演练与两阶段数据完整性修复（详见 [运维配置与 API 速查](docs/operations-and-api.md)）。
+- **一键监控部署**（含 Prometheus `9090`、Grafana `3000` 及默认告警规则 [prometheus-alerts.yml](prometheus-alerts.yml)）：
 
-导航栏新增独立“教材伴读”栏目，复用现有课程资料、模型服务、笔记与练习数据。桌面提供 PDF 原页与对话双栏，可拖动调整宽度；手机切换阅读与对话。PDF.js 支持连续阅读、原 PDF 目录、页码、缩放、书签和文字层选择。
+```bash
+docker compose -f docker-compose.monitoring.yml up --build
+```
 
-每轮可针对当前页、选段或连续 1–10 页提问，支持解释、补全推理、举例/反例、只给提示与连续追问。回答流式显示，可停止生成；引用可返回原页。阅读位置、缩放、栏宽、书签与教材讨论保存在后端，切书隔离，刷新恢复。
+> 隐私说明：本地 SQLite 数据库（`*.db`）、环境变量（`.env`）、上传的私人教材 PDF（`backend/uploads/`）、评测运行快照与浏览器验收截图均已通过 `.gitignore` 排除，不会提交至代码仓库。
 
-讲解可保存到原有笔记，保留使用时的教材内容版本，并从笔记返回原页。生成练习先成为草稿，人工核对题目和参考解答后才能加入练习；不会自动授予正确性或掌握状态。
+---
 
-无文字层页面需通过“本页文字与校对”补录；数学 OCR、自动章节结构和前置知识检索属于后续增强。原 PDF 目录的定位错误不会被当作正文页码纠正。使用前需在后端配置现有模型服务；已上传 PDF 不进入 Git。阅读数据备份应同时覆盖 SQLite 与 `backend/uploads/textbooks/`。
+## 专题文档索引
 
-操作、接口、测试与实际验收边界见 [教材伴读交付记录](docs/textbook-companion-validation.md)。菜单栏的阅读器样式已隔离，手机八个入口采用两行布局。
+| 类别 | 文档 | 内容简介 |
+| --- | --- | --- |
+| **架构与运维** | [系统架构](docs/architecture.md) · [运维配置与 API 速查](docs/operations-and-api.md) | 真实分层架构、完整环境变量、API 路由速查、备份恢复与基准评测命令 |
+| **产品设计** | [产品设计](docs/product.md) · [学习工作台升级验收](docs/product-upgrade-validation.md) | 核心用户场景、功能边界与验收证据 |
+| **核心模块** | [知识点学习工作台](docs/concept-workbench.md) · [辅助习题生成](docs/concept-exercises.md) · [图谱性能记录](docs/graph-performance.md) | 局部网络钻取、工作台联动与性能实测数据 |
+| **数学实验** | [实验清单与接口](docs/math-lab-exploration.md) · [级数与曲面说明](docs/series-surface-lab.md) | 数学分析与高等代数实验参数、数值范围与边界 |
+| **教材伴读实测** | [教材伴读交付记录](docs/textbook-companion-validation.md) · [可行性分析](docs/textbook-copilot-feasibility.md) | 原页快照、撤回隔离与伴读 API 验收 |
+| **Hardy 逐节审计** | [逐节实测记录](docs/hardy-product-audit.md) · [237 节进度清单](docs/hardy-section-inventory.json) · [第 1 章习题索引](docs/hardy-chapter1-exercises.json) | 使用 *A Course of Pure Mathematics*（第三版）验证真实伴读与图谱工作流 |
+| **演进路线** | [Agent 演进路线](docs/agent-evolution-roadmap.md) | 受控工具、证据校验与长期评测规划 |
 
-教材伴读支持“生成知识图谱”：根据当前教材讨论生成可审核的候选图谱，保留 PDF 页码、讨论出处与来源版本，知识卡片可返回原教材讨论。学习页的“生成本次对话图谱”按钮位于发送按钮旁。生成不等于数学验证，入库继续使用现有校验流程。
+### 下一步演进方向
+- [ ] **今日学习仪表盘**：聚合待复习题目、未校对高频章节、最近未完成推导与薄弱前置知识点。
+- [ ] **通用 SymPy 符号引擎扩展**：在现有多项式受控工具之外，安全拓展一般初等函数求导、积分、极限与矩阵化简。
+- [ ] **混合检索与重排**：在关键词检索基础上引入 BM25 + 向量召回与重排，提升长教材跨章命中率。
+- [ ] **后端路由模块进一步拆分**：将 `backend/app/api/ai.py` 按问答、图谱候选、证明审查与监控运维解耦，提升可维护性。
 
-### Hardy 数学分析教材逐节图谱试跑（更新于 2026-10-14）
+---
 
-已通过教材伴读按原书小节生成并保存 §1–§17 的知识图谱候选，逐页核对同页章节边界；§9 包含大小关系、相反数、模和 Examples IV，§10 覆盖实数加法与减法构造及 Examples V，§11–§12 分别覆盖实数乘除法和 √2 的构造。§13 候选 #23 覆盖 PDF 第38–39页（书内第22–23页）；§14 候选 #24 覆盖 PDF 第40页 §14 标题至第42页 §15 标题前，包含 Examples VIII 1–12。§15 候选 #27 覆盖 PDF 第42–45页（书内第26–29页），记录连续统、根式方程和 π，确认本节范围没有 Examples IX；§16 候选 #28 覆盖 PDF 第45–46页（书内第29–30页），记录连续实变量、变量值域及数值/非数值变量，确认范围内没有 Examples XVII；§17 候选 #29 覆盖 PDF 第46–48页（书内第30–32页），记录实数分割、端点存在证明、Dedekind 定理、连续统的 closed 性质及区间分割，确认范围内没有 Examples XVIII。§15–§17 的 AI 语义服务均返回空响应，实际使用本地结构校验。OCR 公式、具体教材证据和数学正确性仍需逐项人工审核。逐节页码、候选编号、人工修订和未完成项记录在 [Hardy 逐节清单](docs/hardy-section-inventory.json) 与 [产品审计记录](docs/hardy-product-audit.md)。§8 的候选已保存，但图谱生成来源范围漏记了 PDF 第32页开头的 §8 末句，清单中标为需补齐来源后再算完整。候选保存和结构校验均不代表数学结论已获完整证明。教材 PDF、运行数据库和浏览器截图保留在本地，不提交到仓库。
+## Author
 
-### 在 Obsidian 浏览知识库
-
-在图谱或「笔记与资料 → 学习笔记」中点击「导出到 Obsidian」，选择要打包的内容并下载 ZIP。将 ZIP 解压到独立文件夹，在 Obsidian 中选择「打开本地仓库」并选中该文件夹，再打开「知识库索引」。
-
-导出的是当前已保存的知识图谱和学习笔记快照。知识点页面保留关系方向，可以在 Obsidian 用反向链接和关系图浏览。学习笔记包含收藏、归档和来源快照。修改 Obsidian 里的 Markdown 不会回写 Math-Agent。重新导出时可解压到新的文件夹，保留自己的编辑。当前导出包用于在 Obsidian 中浏览，Math-Agent 工作台内显示的是自身的知识图谱。
-
-浏览器验收覆盖 1440px 和 390px 下的导出入口、内容选择、失败重试和下载。实际 ZIP 已解包核对索引链接、同名知识点链接、公式原文和来源快照。Obsidian 客户端内的公式渲染和关系图尚未实测。
+**jrhhhh** · [GitHub Repository](https://github.com/jrhhhh/Math-Knowledge-Agent)
