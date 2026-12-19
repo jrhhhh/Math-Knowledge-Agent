@@ -1517,6 +1517,7 @@
 
 .concept-search {
   position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: 8px;
