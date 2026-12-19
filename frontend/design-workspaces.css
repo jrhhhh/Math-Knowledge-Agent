@@ -3512,3 +3512,10 @@ body[data-workspace="study-notes"] .topbar { display: none; }
   justify-self: start; height: 30px; padding: 0 12px; border: 0; border-radius: var(--r-xs);
   background: var(--accent-gradient); color: #FFFFFF; font-weight: 600; font-size: 12.5px; cursor: pointer;
 }
+.cr-draft-preview {
+  margin-top: 6px; padding: 8px 10px; border: 1px dashed var(--border-default);
+  border-radius: var(--r-xs); background: var(--bg-surface);
+  font-size: 12.5px; line-height: 1.65; color: var(--ink-primary); overflow-x: auto;
+}
+.cr-draft-preview p:first-child { margin-top: 0; }
+.cr-draft-preview p:last-child { margin-bottom: 0; }

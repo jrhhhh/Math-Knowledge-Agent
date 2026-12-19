@@ -251,3 +251,37 @@ class CourseReaderTests(unittest.TestCase):
         msgs = build_messages(self.chat, ReadingQuestion(question='联系定理2解释', scope=scope), snapshot, self.db)
         self.assertIn('有界闭集是紧集', msgs[-1]['content'])
         self.assertIn('用户钉选的跨页参考', msgs[-1]['content'])
+
+    def test_quiz_parses_tagged_latex_repaired_json_and_retries_once(self):
+        from app.api.course_reader import parse_quiz_payload
+
+        tagged = (
+            "<<<TITLE>>>\n紧集与连续映射\n"
+            "<<<CONTENT>>>\n设 \\(\\{x \\mid 0 \\le x \\le 1\\}\\)，证明 \\(f\\) 连续时像集紧。\n"
+            "<<<SOLUTION>>>\n待核对：利用开覆盖 \\(\\bigcup_i U_i\\) 拉回，且 \\(\\nabla g\\) 与 \\(\\neg A\\) 保持原样。\n"
+            "<<<END>>>"
+        )
+        parsed = parse_quiz_payload(tagged)
+        self.assertEqual(parsed['title'], '紧集与连续映射')
+        self.assertIn(r'\{x \mid 0 \le x \le 1\}', parsed['content'])
+        self.assertIn(r'\nabla g', parsed['solution'])
+
+        broken_json = (
+            '```json\n'
+            '{"title":"集合练习","content":"设 \\{x \\mid 0 \\le x \\le 1\\}\x1a",\n'
+            '"solution":"待核对：因为 \\(x \\le 1\\)，\n所以成立。"}\n'
+            '```'
+        )
+        repaired = parse_quiz_payload(broken_json)
+        self.assertEqual(repaired['title'], '集合练习')
+        self.assertNotIn('\x1a', repaired['content'])
+        self.assertIn(r'\mid', repaired['content'])
+
+        payload = ReadingQuestion(question='生成练习', action='quiz', scope=ReadingScope(start=1, end=1))
+        snapshot = resolve_scope(self.a.id, payload.scope, self.db)
+        with patch('app.api.course_reader.call_deepseek', side_effect=['无标记纯文本响应', tagged]) as mocked:
+            result = generate_reply(self.a.id, self.chat, payload, snapshot, threading.Event(), lambda *a: None, self.db)
+        self.assertEqual(mocked.call_count, 2)
+        self.assertIsNotNone(result['draft_id'])
+        draft = self.db.get(CourseExerciseDraft, result['draft_id'])
+        self.assertEqual(draft.title, '紧集与连续映射')

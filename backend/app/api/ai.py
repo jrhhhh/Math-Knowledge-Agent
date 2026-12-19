@@ -169,7 +169,7 @@ def classify_ai_error(exc):
             return "rate_limit", "模型请求过于频繁，请稍后重试。"
         return ("server_error", "模型服务暂时异常，请稍后重试。") if code >= 500 else ("api_error", "模型服务返回了请求错误。")
     if isinstance(exc, (json.JSONDecodeError, ValueError)):
-        return "invalid_response", "模型返回格式异常，正在等待下一次生成。"
+        return "invalid_response", "模型返回格式异常，请点击重试重新生成。"
     return "unknown", "模型暂时无法完成回答，请稍后重试。"
 
 

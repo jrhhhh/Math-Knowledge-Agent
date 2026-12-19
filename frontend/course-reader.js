@@ -538,7 +538,14 @@ async function draftList() {
   const d = await request(`/course-reader/books/${id}/drafts`);
   if (book?.id !== id) return;
   $('crDraftCount').textContent = d.items.filter(x => x.status === 'draft').length;
-  $('crDraftList').innerHTML = d.items.map(x => `<article class="cr-draft" data-draft="${x.id}"><small>PDF ${x.source.start}–${x.source.end} 页 · ${x.status === 'approved' ? '已人工确认' : '模型生成，待核对'}</small>${x.status === 'approved' ? `<p>${escape(x.title)}</p><button type="button" data-practice="${x.problem_id}">开始练习</button>` : `<label>标题<input type="text" data-field="title" value="${escape(x.title)}"></label><label>题目<textarea data-field="content">${escape(x.content)}</textarea></label><details><summary>核对参考解答</summary><label>参考解答<textarea data-field="solution">${escape(x.solution)}</textarea></label></details><label><input type="checkbox" data-confirm> 我已核对题目、条件与参考解答</label><button type="button" data-approve>确认并加入练习</button>`}</article>`).join('') || '<p>生成的教材练习会先保存在这里。</p>';
+  $('crDraftList').innerHTML = d.items.map(x => `<article class="cr-draft" data-draft="${x.id}"><small>PDF ${x.source.start}–${x.source.end} 页 · ${x.status === 'approved' ? '已人工确认' : '模型生成，待核对'}</small>${x.status === 'approved' ? `<p>${escape(x.title)}</p><button type="button" data-practice="${x.problem_id}">开始练习</button>` : `<label>标题<input type="text" data-field="title" value="${escape(x.title)}"></label><label>题目<textarea data-field="content">${escape(x.content)}</textarea></label><div class="cr-draft-preview" data-preview="content">${renderReaderMarkdown(x.content)}</div><details><summary>核对参考解答</summary><label>参考解答<textarea data-field="solution">${escape(x.solution)}</textarea></label><div class="cr-draft-preview" data-preview="solution">${renderReaderMarkdown(x.solution)}</div></details><label><input type="checkbox" data-confirm> 我已核对题目、条件与参考解答</label><button type="button" data-approve>确认并加入练习</button>`}</article>`).join('') || '<p>生成的教材练习会先保存在这里。</p>';
+  $('crDraftList').querySelectorAll('textarea[data-field]').forEach(area => {
+    area.addEventListener('input', () => {
+      const target = area.closest('.cr-draft')?.querySelector(`[data-preview="${area.dataset.field}"]`);
+      if (target) { target.innerHTML = renderReaderMarkdown(area.value); math(target); }
+    });
+  });
+  math($('crDraftList'));
   $('crDraftList').querySelectorAll('[data-practice]').forEach(b => b.onclick = () => startPractice(b.dataset.practice));
   $('crDraftList').querySelectorAll('[data-approve]').forEach(b => b.onclick = async () => {
     const article = b.closest('.cr-draft');
@@ -855,7 +862,11 @@ async function send(action = 'explain', suggestion = '', options = {}) {
     math(finalizedNode);
     scrollMessages(false);
     $('crChatStatus').textContent = '回答已保存。点击原页核对出处；模型解释未获数学验证。';
-    if (finalResult.draft_id) { $('crDraftPanel').open = true; draftList(); }
+    if (finalResult.draft_id) {
+      $('crDraftPanel').open = true;
+      await draftList();
+      $('crDraftPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
     // Sync conversation title without wiping scroll state
     const convData = await request(`/course-reader/books/${id}/conversations`);
     if (book?.id === id) {
