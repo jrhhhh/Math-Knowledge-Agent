@@ -3,6 +3,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
+from app.core.time_utils import utcnow_naive
 from app.database import SessionLocal
 from app.models.study_note import StudyNote
 from app.models.answer_record import AnswerRecord
@@ -55,7 +56,7 @@ def update_note(note_id:int,payload:dict,db:Session=Depends(get_db)):
             if type(payload[key]) is not bool:raise HTTPException(422,detail=f'{key} 必须为布尔值')
             updates[key]=payload[key]
     for key,value in updates.items():setattr(note,key,value)
-    note.updated_at=datetime.utcnow();db.commit();db.refresh(note);return serialize(note)
+    note.updated_at=utcnow_naive();db.commit();db.refresh(note);return serialize(note)
 
 @router.get('/{note_id}/export')
 def export_note(note_id:int,db:Session=Depends(get_db)):

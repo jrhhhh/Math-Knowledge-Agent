@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 from app.api.learning import get_db
+from app.core.time_utils import utcnow_naive
 from app.models.problem_attempt import ProblemAttempt
 from app.models.problem import Problem
 from app.models.answer_record import AnswerRecord, AnswerFeedback
@@ -24,7 +25,7 @@ def record_visit(db:Session=Depends(get_db)):
 
 
 def metric_snapshot(db,days=30,now=None):
-    now=now or datetime.utcnow()
+    now=now or utcnow_naive()
     cutoff=now-timedelta(days=days) if days else datetime.min
     attempts=db.query(ProblemAttempt).filter(ProblemAttempt.created_at>=cutoff,ProblemAttempt.created_at<=now).order_by(ProblemAttempt.created_at,ProblemAttempt.id).all()
     grouped={}

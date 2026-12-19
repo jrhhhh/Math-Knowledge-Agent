@@ -6,6 +6,7 @@ not claim that a mathematical goal is complete.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
 
 
@@ -13,6 +14,7 @@ ALLOWED_ACTIONS = {
     "retrieve_knowledge",
     "exact_arithmetic",
     "exact_calculus",
+    "symbolic_math",
     "polynomial_identity",
     "counterexample_search",
     "lean_check",
@@ -93,6 +95,155 @@ def extract_calculus_request(question: str, parameters: dict | None = None) -> d
     return None
 
 
+_SYMBOLIC_OPS = {
+    "limit",
+    "symbolic_differentiate",
+    "sympy_diff",
+    "higher_derivative",
+    "indefinite_integral",
+    "definite_integral",
+    "symbolic_integrate",
+    "series",
+    "taylor",
+    "maclaurin",
+    "matrix_analysis",
+    "matrix",
+    "eigenvalues",
+    "determinant",
+    "inverse",
+    "solve_linear_system",
+    "linear_system",
+    "solve_ode",
+    "ode",
+    "solve_equation",
+    "equation",
+}
+_CN_ORDER_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
+
+
+def _extract_json_brackets(text: str) -> list:
+    """Safely parse literal JSON nested lists (matrices/vectors) embedded in text."""
+    results = []
+    idx = 0
+    n = len(text)
+    while idx < n:
+        if text[idx] == "[":
+            depth = 0
+            for end in range(idx, n):
+                if text[end] == "[":
+                    depth += 1
+                elif text[end] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        candidate = text[idx:end + 1].replace("，", ",").replace("−", "-").replace("－", "-")
+                        # Quote rational entries like 1/2 so json.loads can parse cleanly
+                        candidate_safe = re.sub(r"(?<=[\[,:\s])([+-]?\d+/\d+)(?=[\],\s])", r'"\1"', candidate)
+                        try:
+                            parsed = json.loads(candidate_safe)
+                            if isinstance(parsed, list):
+                                results.append(parsed)
+                        except json.JSONDecodeError:
+                            pass
+                        idx = end
+                        break
+        idx += 1
+    return results
+
+
+def extract_symbolic_request(question: str, parameters: dict | None = None) -> dict | None:
+    """Recognize bounded SymPy requests (limits, indefinite integrals, series, matrices, linear systems, ODEs, equations)."""
+    supplied = parameters or {}
+    op = str(supplied.get("operation") or "").strip().lower()
+    if op in _SYMBOLIC_OPS:
+        return dict(supplied)
+
+    text = question.strip().rstrip("。.!?！？；;").strip()
+    if any(word in text for word in ("证明", "为什么", "为何")):
+        return None
+
+    # 1. Limits: 求极限 sin(x)/x，x 趋于 0 / 求右极限 1/x，x -> 0+
+    if "极限" in text:
+        lim_match = re.search(
+            r"(?:求|计算)?\s*(左|右)?极限\s*[:：]?\s*(.+?)\s*[，,;；(（]\s*([xtun])\s*(?:趋于|趋近于|->|→)\s*([+-]?(?:oo|inf|∞|pi|π|[0-9./+-]+|[A-Za-z0-9*/+-]+?))([+-])?\s*[)）]?\s*$",
+            text,
+            re.IGNORECASE,
+        )
+        if lim_match:
+            side_cn, expr_raw, var, pt_raw, side_sign = lim_match.groups()
+            direction = "-" if (side_cn == "左" or side_sign == "-") else ("+" if (side_cn == "右" or side_sign == "+") else "+-")
+            return {
+                "operation": "limit",
+                "expression": _parse_calculus_expression(expr_raw),
+                "variable": var,
+                "point": pt_raw.strip(),
+                "direction": direction,
+            }
+
+    # 2. ODE: 解微分方程 y'' + y = 0 / 求解常微分方程 y' + 2y = 0
+    if any(word in text for word in ("微分方程", "ODE", "ode")):
+        ode_match = re.search(r"(?:求解|解)?\s*(?:常?微分方程|ODE)\s*[:：]?\s*(.+)$", text, re.IGNORECASE)
+        if ode_match:
+            eq = ode_match.group(1).strip()
+            if "'" in eq or "dy/dx" in eq or "d^2y/dx^2" in eq or "d2y/dx2" in eq:
+                return {"operation": "solve_ode", "equation": eq}
+
+    # 3. Linear system: 解线性方程组 [[2,1],[1,3]] * x = [5,5]
+    if "线性方程组" in text:
+        literals = _extract_json_brackets(text)
+        mat = next((item for item in literals if item and all(isinstance(r, list) for r in item)), None)
+        vec = next((item for item in literals if item and not isinstance(item[0], list)), None)
+        if mat is not None and vec is not None:
+            return {"operation": "solve_linear_system", "matrix_a": mat, "vector_b": vec}
+
+    # 4. Matrix analysis: 求矩阵 [[2,1],[1,2]] 的特征值 / 行列式 / 逆矩阵 / 秩
+    if any(word in text for word in ("矩阵", "特征值", "行列式", "逆矩阵", "特征多项式", "行阶梯")):
+        literals = _extract_json_brackets(text)
+        mat = next((item for item in literals if item and all(isinstance(r, list) for r in item)), None)
+        if mat is not None:
+            return {"operation": "matrix_analysis", "matrix": mat}
+
+    # 5. Taylor / Maclaurin series: 泰勒展开 sin(x) 到 5 阶 / 麦克劳林展开 exp(x)
+    if any(word in text for word in ("泰勒展开", "麦克劳林展开", "泰勒级数", "级数展开")):
+        ser_match = re.search(
+            r"(?:求|计算)?\s*(?:泰勒展开|麦克劳林展开|泰勒级数|级数展开)\s*[:：]?\s*([^，,;；到]+?)(?:\s*[，,;；]?\s*(?:在\s*x\s*=\s*([^\s，,;；到]+))?\s*(?:展开)?(?:到\s*(\d+)\s*阶)?)?$",
+            text,
+        )
+        if ser_match:
+            expr_raw, pt_raw, order_raw = ser_match.groups()
+            order = int(order_raw) if order_raw else 5
+            return {
+                "operation": "series",
+                "expression": _parse_calculus_expression(expr_raw),
+                "point": (pt_raw or "0").strip(),
+                "order": max(1, min(10, order)),
+            }
+
+    # 6. Indefinite integral / antiderivative: 求不定积分 x*exp(x) / 求原函数 sin(x)*cos(x)
+    indef_match = re.search(r"(?:求|计算)?\s*(?:不定积分|原函数)\s*[:：]?\s*(.+)$", text)
+    if indef_match:
+        expr_raw = re.sub(r"\s*d[xt]\s*$", "", indef_match.group(1).strip())
+        return {"operation": "indefinite_integral", "expression": _parse_calculus_expression(expr_raw)}
+
+    # 7. Higher-order or explicit symbolic derivative: 求二阶导数 sin(x)*exp(x) / 符号求导 sin(x)*exp(x)
+    higher_match = re.search(r"(?:求|计算)?\s*([一二三四五六]|[2-6])\s*阶导数?\s*[:：]?\s*(.+)$", text)
+    if higher_match:
+        ord_raw, expr_raw = higher_match.groups()
+        order = _CN_ORDER_MAP.get(ord_raw) or int(ord_raw)
+        return {"operation": "symbolic_differentiate", "expression": _parse_calculus_expression(expr_raw), "order": order}
+    sym_diff_match = re.search(r"(?:SymPy\s*求导|符号求导)\s*[:：]?\s*(.+)$", text, re.IGNORECASE)
+    if sym_diff_match:
+        return {"operation": "symbolic_differentiate", "expression": _parse_calculus_expression(sym_diff_match.group(1)), "order": 1}
+
+    # 8. Equation solving: 解方程 x^3 - 6*x^2 + 11*x - 6 = 0
+    eq_match = re.search(r"(?:求解|解)\s*方程\s*[:：]?\s*(.+)$", text)
+    if eq_match and "微分" not in text and "线性方程组" not in text:
+        eq = eq_match.group(1).strip()
+        if "=" in eq or "x" in eq:
+            return {"operation": "solve_equation", "equation": eq}
+
+    return None
+
+
 def plan_next_action(
     question: str,
     *,
@@ -118,6 +269,8 @@ def plan_next_action(
             action = AgentAction("polynomial_identity", "比较有理数系数多项式的全部系数，不使用有限样本推断恒等。", {"left": sides["left"], "right": sides["right"]})
         else:
             action = AgentAction("request_clarification", "请提供多项式恒等式的左右两侧。", {"missing": [key for key in ("left", "right") if not sides.get(key)]})
+    elif (symbolic := extract_symbolic_request(text, parameters)) is not None:
+        action = AgentAction("symbolic_math", "题目匹配受控 SymPy 符号计算范围（微积分/矩阵/线性方程组/ODE/方程），调用本地精确符号引擎并执行回代核验。", symbolic)
     elif parameters.get("operation") in {"differentiate", "derivative", "求导", "integrate_definite", "definite_integral", "定积分"} or (any(word in text for word in ("积分", "求导", "导数", "微分")) and not any(word in text for word in ("证明", "为什么"))):
         calculus = extract_calculus_request(text, parameters)
         if calculus and calculus.get("expression") and (calculus["operation"] != "integrate_definite" or all(calculus.get(key) is not None for key in ("lower", "upper"))):

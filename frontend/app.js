@@ -1030,6 +1030,7 @@ function sourceBadgeInfo(meta = {}) {
     return { text: meta.answer_source === 'local_hint' ? '本地启发提示' : '启发提示', cls: 'is-hint' };
   }
   const src = meta.answer_source || '';
+  if (src === 'symbolic_math_tool') return { text: 'SymPy 符号验算', cls: 'is-tool' };
   if (src === 'exact_calculus_tool' || src === 'exact_tool') return { text: '精确符号计算', cls: 'is-tool' };
   if (src === 'polynomial_identity_tool') return { text: '多项式恒等式工具', cls: 'is-tool' };
   if (src === 'tool_boundary') return { text: '工具边界说明', cls: 'is-boundary' };
@@ -1079,7 +1080,7 @@ function syncInspectorWithAssistant(message, element = null) {
   if (metadata.knowledge_graph && window.MathWorkspace?.view !== 'graph') renderGraph(metadata.knowledge_graph);
   const badge = sourceBadgeInfo(metadata);
   const score = metadata.answer_quality?.completeness_score ?? metadata.answer_quality?.score;
-  const controlled = ['tool_boundary', 'exact_calculus_tool', 'polynomial_identity_tool', 'exact_tool'].includes(metadata.answer_source) || metadata.teaching_mode === 'hint';
+  const controlled = ['tool_boundary', 'exact_calculus_tool', 'symbolic_math_tool', 'polynomial_identity_tool', 'exact_tool'].includes(metadata.answer_source) || metadata.teaching_mode === 'hint';
   $('answerStatus').textContent = badge.text + (controlled || score == null ? '' : ` · 完整度 ${Math.round(score * 100)}%`);
   if (element) markInspectedElement(element);
 }
@@ -1161,7 +1162,7 @@ function decorateAssistantMessage(item, message) {
   }
 
   const score = metadata.answer_quality?.completeness_score ?? metadata.answer_quality?.score;
-  const controlled = ['tool_boundary', 'exact_calculus_tool', 'polynomial_identity_tool', 'exact_tool'].includes(metadata.answer_source) || metadata.teaching_mode === 'hint';
+  const controlled = ['tool_boundary', 'exact_calculus_tool', 'symbolic_math_tool', 'polynomial_identity_tool', 'exact_tool'].includes(metadata.answer_source) || metadata.teaching_mode === 'hint';
   if (!controlled && score != null) {
     const qSpan = document.createElement('span');
     qSpan.className = 'msg-quality';
@@ -1735,7 +1736,7 @@ async function conversationAsk(event, options = {}) {
 
     const completeness = data.answer_quality?.completeness_score ?? data.answer_quality?.score;
     const badge = sourceBadgeInfo({ ...data, deep_thinking: data.deep_thinking });
-    const controlledSource = ['tool_boundary', 'exact_calculus_tool', 'polynomial_identity_tool', 'exact_tool'].includes(data.answer_source) || data.teaching_mode === 'hint';
+    const controlledSource = ['tool_boundary', 'exact_calculus_tool', 'symbolic_math_tool', 'polynomial_identity_tool', 'exact_tool'].includes(data.answer_source) || data.teaching_mode === 'hint';
     $('answerStatus').textContent = badge.text + (controlledSource || completeness == null ? '' : ` · 完整度 ${Math.round(completeness * 100)}%`);
     $('chatContextStatus').textContent = data.context_used
       ? `已引用 ${data.context_used.concept_count || 0} 概念 · ${data.context_used.source_count || 0} 教材段${data.context_used.unreviewed_included ? '（含草稿）' : ''} · ${data.context_used.note_count || 0} 笔记`
@@ -1959,6 +1960,7 @@ async function runAgentWorkflow(options = {}) {
       retrieve_knowledge: '检索本地知识库',
       exact_arithmetic: '精确算术计算',
       exact_calculus: '精确符号微积分',
+      symbolic_math: 'SymPy 符号计算与验算',
       polynomial_identity: '多项式恒等式校验',
       counterexample_search: '有限范围反例搜索',
       lean_check: 'Lean 模板检查',
@@ -1978,9 +1980,25 @@ async function runAgentWorkflow(options = {}) {
       inconclusive: { text: '暂无法得出最终结论', cls: 'is-wait' },
     };
     const statusMeta = statusLabels[data.status] || { text: data.status, cls: 'is-wait' };
+    function formatSymbolicStep(r) {
+      if (r.operation === 'limit') return `极限：\\(\\lim_{${r.variable}\\to ${r.point_latex}} (${r.expression_latex}) = ${r.value_latex}\\)`;
+      if (r.operation === 'symbolic_differentiate') return `${r.order > 1 ? `${r.order} 阶导数` : '符号导数'}：\\(${r.derivative_latex}\\)`;
+      if (r.operation === 'indefinite_integral') return `不定积分：\\(${r.antiderivative_latex} + C\\)${r.verified_by_differentiation ? '（已求导反验）' : ''}`;
+      if (r.operation === 'definite_integral') return `定积分：\\(${r.value_latex}\\)`;
+      if (r.operation === 'series') return `${r.order} 阶展开：\\(${r.series_latex}\\)`;
+      if (r.operation === 'matrix_analysis') {
+        const eig = (r.eigenvalues || []).map(e => `\\(${e.latex}\\)`).join('、');
+        return `矩阵（${(r.shape || []).join('×')}）：秩 ${r.rank}${r.square ? `，det = \\(${r.determinant_latex}\\)，tr = \\(${r.trace_latex}\\)${eig ? `，特征值 ${eig}` : ''}` : ''}`;
+      }
+      if (r.operation === 'solve_linear_system') return r.solution_type === 'inconsistent' ? '线性方程组无解（增广矩阵秩大于系数矩阵秩）' : `线性方程组解：\\(${r.solution_latex}\\)${r.verified_substitution ? '（已回代验算）' : ''}`;
+      if (r.operation === 'solve_ode') return `ODE 通解：${(r.solutions_latex || []).map(x => `\\(${x}\\)`).join('；')}${r.verified_by_substitution ? '（checkodesol 通过）' : ''}`;
+      if (r.operation === 'solve_equation') return `方程解：${(r.solutions_latex || []).map(x => `\\(${x}\\)`).join('，') || '无封闭解'}${r.all_roots_verified ? '（已回代验算）' : ''}`;
+      return r.assumptions || 'SymPy 计算完成';
+    }
     const stepCardsHtml = (data.trace || []).map((step, index) => {
       const result = step.result || {};
-      const line = result.evidence_type === 'symbolic_derivative' ? `d/d${result.variable} (${formatAgentPolynomial(result.expression)}) = ${formatAgentPolynomial(result.derivative)}`
+      const line = result.evidence_type === 'symbolic_math' ? formatSymbolicStep(result)
+        : result.evidence_type === 'symbolic_derivative' ? `d/d${result.variable} (${formatAgentPolynomial(result.expression)}) = ${formatAgentPolynomial(result.derivative)}`
         : result.evidence_type === 'exact_definite_integral' ? `∫[${result.lower}, ${result.upper}] (${formatAgentPolynomial(result.expression)}) d${result.variable} = ${result.value}；原函数：${formatAgentPolynomial(result.antiderivative)}`
         : result.evidence_type === 'polynomial_identity' ? `${result.identity ? '恒等成立（全部系数比较）' : '不是恒等式'}：${formatAgentPolynomial(result.left)} 与 ${formatAgentPolynomial(result.right)}；左侧减右侧：${formatAgentPolynomial(result.difference)}。`
         : result.status === 'computed' ? `${result.expression} = ${result.value}`
@@ -2081,6 +2099,16 @@ $('practiceProblem') && loadPracticeProblems();
 $('askForm').removeEventListener('submit', ask);
 $('askForm').addEventListener('submit', conversationAsk);
 $('runAgentButton')?.addEventListener('click', runAgentWorkflow);
+document.querySelectorAll('[data-sympy-preset]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const q = $('question');
+    if (!q) return;
+    q.value = btn.dataset.sympyPreset || '';
+    if ($('agentMode')) $('agentMode').checked = true;
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+    q.focus();
+  });
+});
 $('newConversation').addEventListener('click', createConversation);
 $('renameConversation').addEventListener('click', renameActiveConversation);
 $('deleteConversation').addEventListener('click', deleteActiveConversation);

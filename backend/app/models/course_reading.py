@@ -1,6 +1,6 @@
 """Book-bound reading state, immutable discussion scopes and exercise drafts."""
-from datetime import datetime
 from sqlalchemy import Column, Integer, Float, String, Text, ForeignKey, DateTime
+from app.core.time_utils import utcnow_naive
 from app.database import Base
 
 class CourseReadingState(Base):
@@ -12,14 +12,14 @@ class CourseReadingState(Base):
     print_offset = Column(Integer, nullable=False, default=0)
     bookmarks_json = Column(Text, nullable=False, default='[]')
     conversation_id = Column(Integer, nullable=True)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow_naive)
 
 class CourseConversation(Base):
     __tablename__ = 'course_conversations'
     id = Column(Integer, primary_key=True)
     document_id = Column(Integer, ForeignKey('knowledge_documents.id'), nullable=False, index=True)
     title = Column(String(160), nullable=False, default='教材讨论')
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
 
 class CourseMessage(Base):
     __tablename__ = 'course_messages'
@@ -30,7 +30,7 @@ class CourseMessage(Base):
     status = Column(String(20), nullable=False, default='completed')
     context_json = Column(Text, nullable=False, default='{}')
     request_id = Column(String(64), nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
 
 class CourseExerciseDraft(Base):
     __tablename__ = 'course_exercise_drafts'

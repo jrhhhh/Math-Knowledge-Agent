@@ -61,3 +61,73 @@ class TextbookImportTests(unittest.TestCase):
         self.assertEqual(res['summary']['progress_percent'],50.0)
         self.assertEqual(len(chunk_revisions(c1.id,db)['items']),2)
         db.close()
+
+    def test_ocr_cleaner_page_range_batch_and_progress_activity(self):
+        from app.ai.ocr_cleaner import clean_textbook_ocr
+        from app.api.textbooks import (
+            BatchChunkReview,
+            BatchOcrCleanRequest,
+            batch_clean_chunks,
+            batch_review_chunks,
+            list_textbook_chunks,
+            review_summary,
+        )
+        from app.models.knowledge_source import KnowledgeChunk
+
+        raw = "定 理 １．２：con-\ntinuous ﬁeld \uf022x \uf0ce R, x <= 0 => f(x) != 1\x1a\n\n\n\n"
+        uni = clean_textbook_ocr(raw, mode='unicode')
+        self.assertTrue(uni['changed'])
+        self.assertIn('定理 1', uni['cleaned'])
+        self.assertIn('continuous field', uni['cleaned'])
+        self.assertIn('∀x ∈ R', uni['cleaned'])
+        self.assertIn('≤ 0 ⇒', uni['cleaned'])
+        self.assertNotIn('\x1a', uni['cleaned'])
+
+        tex = clean_textbook_ocr(raw, mode='latex')
+        self.assertIn(r'\forall', tex['cleaned'])
+        self.assertIn(r'\le', tex['cleaned'])
+        self.assertIn(r'\Rightarrow', tex['cleaned'])
+
+        engine = create_engine('sqlite:///:memory:')
+        Base.metadata.create_all(engine)
+        db = sessionmaker(bind=engine)()
+        doc = KnowledgeDocument(title='复变函数', course='复变函数', review_status='draft')
+        db.add(doc)
+        db.flush()
+        chunks = [
+            KnowledgeChunk(document_id=doc.id, page_start=i, page_end=i, heading=f'§{i}',
+                           content=(f'定 理 {i}：x <= {i}' if i != 3 else '   '), review_status='unreviewed')
+            for i in range(1, 6)
+        ]
+        db.add_all(chunks)
+        db.commit()
+
+        # Page-range filter
+        ranged = list_textbook_chunks(doc.id, status=None, q='', empty_only=False, page_from=2, page_to=4, offset=0, limit=20, db=db)
+        self.assertEqual([x['page_start'] for x in ranged['items']], [2, 3, 4])
+
+        # Dry-run batch OCR clean over range 1..4 (does not mutate DB)
+        dry = batch_clean_chunks(doc.id, BatchOcrCleanRequest(page_from=1, page_to=4, mode='unicode', dry_run=True), db)
+        self.assertEqual(dry['modified'], 3)  # pages 1, 2, 4 (page 3 empty)
+        self.assertIn('定 理 1', db.get(KnowledgeChunk, chunks[0].id).content)
+
+        # Apply batch OCR clean over range 1..4 (mutates DB & keeps reversible revisions without auto-approving)
+        applied = batch_clean_chunks(doc.id, BatchOcrCleanRequest(page_from=1, page_to=4, mode='unicode', dry_run=False), db)
+        self.assertEqual(applied['modified'], 3)
+        self.assertIn('定理 1：x ≤ 1', db.get(KnowledgeChunk, chunks[0].id).content)
+        self.assertEqual(db.get(KnowledgeChunk, chunks[0].id).review_status, 'unreviewed')
+        self.assertEqual(len(chunk_revisions(chunks[0].id, db)['items']), 2)
+
+        # Page-range batch approve 1..3 (skips empty page 3)
+        approved = batch_review_chunks(doc.id, BatchChunkReview(page_from=1, page_to=3, review_status='approved', reason='第1-3页校对完成'), db)
+        self.assertEqual(approved['updated'], 2)
+        self.assertEqual(approved['skipped_empty_pages'], [3])
+
+        summary = review_summary(doc.id, db)
+        self.assertEqual(summary['approved'], 2)
+        self.assertEqual(summary['page_min'], 1)
+        self.assertEqual(summary['page_max'], 5)
+        self.assertIsNotNone(summary['last_reviewed_page'])
+        self.assertGreaterEqual(summary['today_revisions'], 2)
+        self.assertTrue(len(summary['recent_activity']) >= 2)
+        db.close()

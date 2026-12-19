@@ -195,7 +195,7 @@ def ask_request(payload: MessageCreate, prompt: str, conversation: Conversation 
     automatic = False
     if payload.automatic_verification and payload.teaching_mode == "explain":
         planned = plan_next_action(payload.content, evidence=[], iterations=0, parameters=payload.agent_parameters)
-        automatic = planned["action"] in {"exact_arithmetic", "exact_calculus", "polynomial_identity", "lean_check"}
+        automatic = planned["action"] in {"exact_arithmetic", "exact_calculus", "symbolic_math", "polynomial_identity", "lean_check"}
     ctx_args = _effective_context_args(conversation, payload) if conversation is not None else {
         "include_unreviewed_drafts": bool(payload.include_unreviewed_drafts),
         "include_study_notes": True if payload.include_study_notes is None else bool(payload.include_study_notes),

@@ -6,7 +6,7 @@ No semantic match, model confidence, or source availability becomes verification
 import re
 
 
-TOOL_SOURCES = {"exact_calculus_tool", "polynomial_identity_tool"}
+TOOL_SOURCES = {"exact_calculus_tool", "polynomial_identity_tool", "symbolic_math_tool"}
 
 
 def build_answer_links(answer: str, sources: list[dict], tools: list[dict], answer_source: str) -> list[dict]:

@@ -1,8 +1,7 @@
 """Generated practice drafts stay distinct from textbook exercises and proofs."""
-from datetime import datetime
-
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 
+from app.core.time_utils import utcnow_naive
 from app.database import Base
 
 
@@ -19,4 +18,4 @@ class ConceptExerciseDraft(Base):
     context_json = Column(Text, nullable=False)
     status = Column(String(20), nullable=False, default='draft')
     problem_id = Column(Integer, ForeignKey('problems.id'), nullable=True, unique=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)

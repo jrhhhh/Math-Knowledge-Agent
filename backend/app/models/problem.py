@@ -1,8 +1,7 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime
 from sqlalchemy.orm import relationship
 
-from datetime import datetime
-
+from app.core.time_utils import utcnow_naive
 from app.database import Base
 
 
@@ -41,7 +40,7 @@ class Problem(Base):
 
     created_at = Column(
         DateTime,
-        default=datetime.utcnow
+        default=utcnow_naive
     )
 
 

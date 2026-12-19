@@ -1,5 +1,5 @@
-from datetime import datetime
 from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime
+from app.core.time_utils import utcnow_naive
 from app.database import Base
 
 class StudyNote(Base):
@@ -12,5 +12,5 @@ class StudyNote(Base):
     origin_json=Column(Text,nullable=False,default='{}')
     favorite=Column(Boolean,nullable=False,default=False)
     archived=Column(Boolean,nullable=False,default=False)
-    created_at=Column(DateTime,nullable=False,default=datetime.utcnow)
-    updated_at=Column(DateTime,nullable=False,default=datetime.utcnow)
+    created_at=Column(DateTime,nullable=False,default=utcnow_naive)
+    updated_at=Column(DateTime,nullable=False,default=utcnow_naive)

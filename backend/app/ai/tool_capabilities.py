@@ -20,4 +20,23 @@ def _command_status(command: str, version_args: list[str] | None = None) -> dict
 def capability_snapshot() -> dict:
     python_tools = {name: {"available": importlib.util.find_spec(name) is not None} for name in ("sympy", "osqp", "cvxpy")}
     commands = {"lean": _command_status("lean"), "sage": _command_status("sage")}
-    return {"tools": {**python_tools, **commands}, "formal_verification": {"lean": commands["lean"], "sage": commands["sage"]}, "disclaimer": "available 表示运行时探测到工具，不表示任意数学结论已经验证。"}
+    sympy_available = python_tools["sympy"]["available"]
+    return {
+        "tools": {**python_tools, **commands},
+        "bounded_sympy": {
+            "available": sympy_available,
+            "operations": [
+                "limit",
+                "symbolic_differentiate",
+                "indefinite_integral",
+                "definite_integral",
+                "series",
+                "matrix_analysis",
+                "solve_linear_system",
+                "solve_ode",
+                "solve_equation",
+            ] if sympy_available else [],
+        },
+        "formal_verification": {"lean": commands["lean"], "sage": commands["sage"]},
+        "disclaimer": "available 表示运行时探测到工具，不表示任意数学结论已经验证。",
+    }

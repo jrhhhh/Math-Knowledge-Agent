@@ -1,9 +1,9 @@
-from datetime import datetime
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.time_utils import utcnow_naive
 from app.database import SessionLocal
 from app.models.problem import Problem
 from app.models.problem_attempt import ProblemAttempt
@@ -107,7 +107,7 @@ def review_attempt(attempt_id: int, payload: dict, db: Session = Depends(get_db)
     attempt.error_type = str(payload["error_type"]).strip() if payload.get("error_type") else None
     attempt.feedback = str(payload["feedback"]).strip() if payload.get("feedback") else None
     attempt.independent = "yes" if payload.get("independent") is True else ("no" if payload.get("independent") is False else attempt.independent)
-    attempt.reviewed_at = datetime.utcnow() if attempt.status == "reviewed" else None
+    attempt.reviewed_at = utcnow_naive() if attempt.status == "reviewed" else None
     learning_update = update_learning_from_attempt(attempt, db)
     db.commit()
     db.refresh(attempt)
@@ -167,7 +167,7 @@ def update_learning_from_attempt(attempt: ProblemAttempt, db: Session) -> dict:
     links = db.query(ProblemConcept).filter(ProblemConcept.problem_id == attempt.problem_id).all()
     if not links or attempt.correctness == "unverified":
         return {"updated_concept_ids": [], "remediation": []}
-    now = datetime.utcnow()
+    now = utcnow_naive()
     completed_ids = []
     for link in links:
         item = db.query(ConceptLearningProgress).filter(

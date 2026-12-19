@@ -1,7 +1,6 @@
-from datetime import datetime
-
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 
+from app.core.time_utils import utcnow_naive
 from app.database import Base
 
 
@@ -19,7 +18,7 @@ class ProblemAttempt(Base):
     feedback = Column(Text, nullable=True)
     hint_level = Column(Integer, nullable=False, default=0)
     independent = Column(String, nullable=False, default="unknown")
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
     reviewed_at = Column(DateTime, nullable=True)
     parent_attempt_id = Column(Integer, ForeignKey("problem_attempts.id"), nullable=True)
     first_error_step = Column(Integer, nullable=True)

@@ -1,7 +1,8 @@
 """Current mastery is derived from reviewed attempts, independently of completion history."""
-from datetime import datetime, timedelta
+from datetime import timedelta
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
+from app.core.time_utils import utcnow_naive
 from app.database import SessionLocal
 from app.models.problem import Problem
 from app.models.problem_attempt import ProblemAttempt
@@ -19,7 +20,7 @@ def get_db():
 
 
 def review_state(attempts, now=None):
-    now = now or datetime.utcnow()
+    now = now or utcnow_naive()
     reviewed = [item for item in sorted(attempts, key=lambda x:(x.created_at,x.id)) if item.correctness != 'unverified']
     if not reviewed:
         return None
@@ -55,7 +56,7 @@ def list_reviews(db: Session = Depends(get_db)):
     grouped = {}
     for attempt in db.query(ProblemAttempt).order_by(ProblemAttempt.created_at,ProblemAttempt.id).all():
         grouped.setdefault(attempt.problem_id,[]).append(attempt)
-    now = datetime.utcnow()
+    now = utcnow_naive()
     items = []
     for problem in db.query(Problem).order_by(Problem.id).all():
         state = review_state(grouped.get(problem.id,[]), now)
