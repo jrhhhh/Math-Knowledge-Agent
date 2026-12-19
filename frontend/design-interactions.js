@@ -707,11 +707,11 @@
 
   const workspaceEntries = [
     { group: '工作区', icon: 'chat', title: '学习对话', sub: 'Alt+1', run: () => window.MathWorkspace?.showView('ask') },
-    { group: '工作区', icon: 'book', title: '教材伴读', sub: 'Alt+2', run: () => window.MathWorkspace?.showView('course-reader') },
+    { group: '工作区', icon: 'book', title: '教材', sub: 'Alt+2', run: () => window.MathWorkspace?.showView('course-reader') },
     { group: '工作区', icon: 'graph', title: '知识图谱', sub: 'Alt+3', run: () => window.MathWorkspace?.showView('graph') },
     { group: '工作区', icon: 'flask', title: '数学实验', sub: 'Alt+4', run: () => window.MathWorkspace?.showView('math-lab') },
     { group: '工作区', icon: 'pen', title: '练习与习题本', sub: 'Alt+5', run: () => window.MathWorkspace?.showView('practice') },
-    { group: '工作区', icon: 'file', title: '学习笔记', sub: 'Alt+6', run: () => window.MathWorkspace?.showView('study-notes') },
+    { group: '工作区', icon: 'file', title: '笔记', sub: 'Alt+6', run: () => window.MathWorkspace?.showView('study-notes') },
     { group: '工作区', icon: 'library', title: '教材资料库', sub: '资源', run: () => window.MathWorkspace?.showView('knowledge-library') },
     { group: '工作区', icon: 'settings', title: '系统管理与统计', sub: 'Alt+7', run: () => window.MathWorkspace?.showView('management') },
   ];
@@ -858,7 +858,7 @@
           <button type="button" class="shortcut-row" data-sc="dock"><span>展开数学符号快捷栏</span><kbd>∑ 符号</kbd></button>
           <button type="button" class="shortcut-row" data-sc="submit"><span>发送问题 / 审查证明</span><kbd>⌘↵</kbd></button>
           <button type="button" class="shortcut-row" data-sc="v1"><span>学习工作台</span><kbd>Alt+1</kbd></button>
-          <button type="button" class="shortcut-row" data-sc="v2"><span>教材伴读</span><kbd>Alt+2</kbd></button>
+          <button type="button" class="shortcut-row" data-sc="v2"><span>教材</span><kbd>Alt+2</kbd></button>
           <button type="button" class="shortcut-row" data-sc="v3"><span>知识图谱</span><kbd>Alt+3</kbd></button>
           <button type="button" class="shortcut-row" data-sc="v4"><span>数学交互实验</span><kbd>Alt+4</kbd></button>
         </div>

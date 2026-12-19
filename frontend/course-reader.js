@@ -402,7 +402,7 @@ function renderMessage(item) {
   const head = document.createElement('div');
   head.className = 'cr-msg-head';
   const label = document.createElement('small');
-  label.textContent = `${item.role === 'user' ? '你' : '教材伴读'} · PDF ${ctx.start || '?'}–${ctx.end || '?'} 页${status}`;
+  label.textContent = `${item.role === 'user' ? '你' : '教材'} · PDF ${ctx.start || '?'}–${ctx.end || '?'} 页${status}`;
   const actions = document.createElement('div');
   actions.className = 'cr-msg-actions';
 
@@ -790,7 +790,7 @@ async function send(action = 'explain', suggestion = '', options = {}) {
   const activeController = controller;
   busy(true);
   setTab('chat');
-  $('crChatStatus').textContent = '正在连接教材伴读…';
+  $('crChatStatus').textContent = '正在连接教材助手…';
 
   // Remove welcome empty message or stale error/stopped cards
   const box = $('crMessages');
@@ -799,7 +799,7 @@ async function send(action = 'explain', suggestion = '', options = {}) {
 
   const pending = document.createElement('article');
   pending.className = 'cr-message assistant pending is-transient';
-  pending.innerHTML = `<div class="cr-msg-head"><small>教材伴读 · PDF ${scope.start}–${scope.end} 页</small></div><div class="stream-stage-bar"><span class="stage-dot" aria-hidden="true"></span><span class="stage-label">正在读取选定范围…</span><span class="stage-elapsed">0.0s</span></div><div class="cr-message-body"></div>`;
+  pending.innerHTML = `<div class="cr-msg-head"><small>教材 · PDF ${scope.start}–${scope.end} 页</small></div><div class="stream-stage-bar"><span class="stage-dot" aria-hidden="true"></span><span class="stage-label">正在读取选定范围…</span><span class="stage-elapsed">0.0s</span></div><div class="cr-message-body"></div>`;
   box.appendChild(pending);
   scrollMessages(true);
 

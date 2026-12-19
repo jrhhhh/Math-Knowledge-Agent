@@ -3,10 +3,10 @@
   const views = {
     'concept-workbench': {title:'知识点',sections:['conceptWorkbench']},
     ask: { title: '学习', sections: ['ask', 'studyModeBar', 'responseWorkspace'] },
-    'course-reader': { title: '教材伴读', sections: ['course-reader'] },
+    'course-reader': { title: '教材', sections: ['course-reader'] },
     practice: { title: '练习', sections: ['practice'] },
-    'knowledge-library': { title: '笔记资料', sections: ['resourceHub', 'knowledge-library'] },
-    'study-notes': { title: '笔记资料', sections: ['resourceHub', 'study-notes'] },
+    'knowledge-library': { title: '笔记', sections: ['resourceHub', 'knowledge-library'] },
+    'study-notes': { title: '笔记', sections: ['resourceHub', 'study-notes'] },
     'math-lab': { title: '实验', sections: ['math-lab'] },
     graph: { title: '知识图谱', sections: ['graph'] },
     management: { title: '管理', sections: ['management'] },
