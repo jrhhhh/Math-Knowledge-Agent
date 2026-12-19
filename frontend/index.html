@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#E2EEF9" />
   <meta name="description" content="Math Agent 将数学提问、证明审查、教材阅读、交互实验与知识图谱连接成清晰的研究型学习工作台。" />
   <title>Math Agent · 数学学习工作台</title>
-  <link rel="icon" type="image/png" href="./brand-logo.png" />
+  <link rel="icon" type="image/png" href="./brand-logo-squircle.png?v=4" />
   <link rel="stylesheet" href="./pdf-reader-vendor.css?v=scope-1" />
   <link rel="stylesheet" href="./design-tokens.css?v=2" />
   <link rel="stylesheet" href="./design-shell.css?v=2" />
@@ -29,8 +29,8 @@
     <aside class="sidebar">
       <div class="sidebar-top">
         <div class="brand">
-          <img class="brand-logo" src="./brand-logo.png" alt="Math Agent" width="32" height="32" />
-          <div class="brand-text"><strong>Math Agent</strong><small>数学研究工作台</small></div>
+          <img class="brand-logo" src="./brand-logo.png?v=4" alt="Math Agent" width="32" height="32" />
+          <div class="brand-text"><strong>Math Agent</strong><small>数学学习工作台</small></div>
         </div>
         <button type="button" id="themeToggleMobile" class="icon-btn" data-ui-icon="moon" aria-label="切换主题" title="切换深色/浅色主题"></button>
         <button type="button" id="toggleSidebar" class="icon-btn" data-ui-icon="sidebar" aria-label="收起侧栏" title="收起/展开侧栏 (⌘\)"></button>
@@ -79,7 +79,7 @@
         </aside>
         <div class="chat-stage">
           <div class="chat-stage-head"><div><span class="pill">对话工作台</span><h2 id="conversationTitle">新的数学对话</h2></div><div class="chat-stage-actions"><button type="button" id="exportConversation" title="导出整段对话为 Markdown + LaTeX">导出 MD</button><button type="button" id="renameConversation">重命名</button><button type="button" id="deleteConversation" aria-label="删除当前对话">⌫</button></div></div>
-          <div id="chatTimeline" class="chat-timeline" aria-live="polite"><div class="chat-welcome"><div class="chat-welcome-top"><img class="welcome-logo" src="./brand-logo.png" alt="" width="54" height="54" aria-hidden="true" /><div class="chat-welcome-content"><b>从一个数学问题开始</b><p>对话会保存定义、条件与推导步骤；你可以继续追问任意一步，或切换至提示与证明审查模式。</p></div></div><div class="chat-welcome-content"><div class="prompt-gallery" aria-label="示例数学问题"><button type="button" data-example-prompt="证明连续映射把紧集映为紧集。"><small>01 · 拓扑</small><strong>连续映射如何保紧？</strong><em>展开证明 →</em></button><button type="button" data-example-prompt="为什么一致收敛的连续函数列，其极限函数仍连续？"><small>02 · 分析</small><strong>一致收敛为何保连续？</strong><em>梳理条件 →</em></button><button type="button" data-example-prompt="特征值相同的两个矩阵一定相似吗？请给出证明或反例。"><small>03 · 代数</small><strong>同特征值矩阵一定相似吗？</strong><em>寻找反例 →</em></button></div></div></div></div>
+          <div id="chatTimeline" class="chat-timeline" aria-live="polite"><div class="chat-welcome"><div class="chat-welcome-top"><img class="welcome-logo" src="./brand-logo.png?v=4" alt="" width="54" height="54" aria-hidden="true" /><div class="chat-welcome-content"><b>从一个数学问题开始</b><p>对话会保存定义、条件与推导步骤；你可以继续追问任意一步，或切换至提示与证明审查模式。</p></div></div><div class="chat-welcome-content"><div class="prompt-gallery" aria-label="示例数学问题"><button type="button" data-example-prompt="证明连续映射把紧集映为紧集。"><small>01 · 拓扑</small><strong>连续映射如何保紧？</strong><em>展开证明 →</em></button><button type="button" data-example-prompt="为什么一致收敛的连续函数列，其极限函数仍连续？"><small>02 · 分析</small><strong>一致收敛为何保连续？</strong><em>梳理条件 →</em></button><button type="button" data-example-prompt="特征值相同的两个矩阵一定相似吗？请给出证明或反例。"><small>03 · 代数</small><strong>同特征值矩阵一定相似吗？</strong><em>寻找反例 →</em></button></div></div></div></div>
           <form id="askForm" class="chat-composer"><div id="chatContextBar" class="chat-context-bar" aria-label="本轮上下文控制"><div class="context-bar-row"><div id="contextPinnedPills" class="context-pills"></div><div class="context-bar-controls"><button type="button" id="toggleContextAnchors" class="context-chip-btn" aria-expanded="false">记忆锚点 <span id="contextAnchorCount">0</span></button><button type="button" id="toggleUnreviewedDrafts" class="context-chip-btn" aria-pressed="false" title="允许引用尚未人工校对的教材草稿（会显式标注 OCR 风险）">未校对草稿</button><button type="button" id="openContextPicker" class="context-chip-btn" data-ui-icon="plus">钉选</button><span id="contextBudgetMeter" class="context-budget" title="对话记忆 + 历史消息字符预算"><i id="contextBudgetFill"></i><small id="contextBudgetLabel">0 / 16.8k</small></span></div></div><div id="contextAnchorsPanel" class="context-anchors-panel" hidden></div><div id="contextPickerPopover" class="context-picker-popover" hidden><div class="context-picker-tabs" role="group" aria-label="钉选资料类型"><button type="button" data-pin-tab="concept" aria-pressed="true">知识点</button><button type="button" data-pin-tab="chunk" aria-pressed="false">教材片段</button><button type="button" data-pin-tab="note" aria-pressed="false">学习笔记</button><button type="button" id="closeContextPicker" aria-label="关闭钉选面板">×</button></div><div class="context-picker-search"><input id="contextPickerInput" type="search" placeholder="搜索要钉选到本对话的资料…" maxlength="120" /><button type="button" id="contextPickerGo">搜索</button></div><div id="contextPickerResults" class="context-picker-results"></div></div></div><textarea aria-label="数学问题" id="question" placeholder="输入数学问题、追问某一步推导，或按 ⌘K 搜索已有知识点…" required></textarea><div class="form-footer"><span id="chatContextStatus">上下文已就绪</span><div class="form-actions"><button type="button" class="graph-trigger" id="generateGraphButton" data-ui-icon="graph">生成本次对话图谱</button><button type="submit" id="askButton">发送 <span>↑</span></button></div></div><details class="composer-tools"><summary>计算与验证工具</summary><div class="composer-tools-body"><div class="composer-tools-row"><label class="agent-mode-toggle"><input type="checkbox" id="agentMode" checked> 自动使用适用的 SymPy / 精确计算工具</label><button type="button" class="graph-trigger" id="runAgentButton">查看计算步骤</button></div><div class="composer-sympy-presets" aria-label="SymPy 符号工具快捷示例"><span>快捷验算：</span><button type="button" data-sympy-preset="求极限 sin(x)/x，x 趋于 0">极限</button><button type="button" data-sympy-preset="求不定积分 x*exp(x)">不定积分</button><button type="button" data-sympy-preset="泰勒展开 sin(x) 到 5 阶">泰勒展开</button><button type="button" data-sympy-preset="求矩阵 [[2,1],[1,2]] 的特征值">矩阵特征值</button><button type="button" data-sympy-preset="解微分方程 y'' + y = 0">常微分方程</button></div></div></details></form>
         </div>
       </section>
@@ -272,7 +272,7 @@
   <script src="./graph-renderer.js?v=static-3"></script>
   <script src="./graph-taxonomy.js?v=galaxy-1"></script>
   <script src="./graph-galaxy.js?v=galaxy-2"></script>
-  <script src="./app.js?v=mod-2"></script>
+  <script src="./app.js?v=mod-4"></script>
   <script src="./chat-context.js?v=mod-1"></script>
   <script src="./graph-inspector.js?v=mod-1"></script>
   <script src="./management-panels.js?v=mod-1"></script>
@@ -296,7 +296,7 @@
   <script type="module" src="./course-reader.js?v=sympy-1"></script>
   <script src="./concept-workbench.js?v=labels-1"></script>
   <script src="./ui-interactions.js?v=graph-3"></script>
-  <script src="./design-interactions.js?v=mod-1"></script>
+  <script src="./design-interactions.js?v=mod-3"></script>
   <dialog id="obsidianVault" aria-labelledby="vaultTitle" aria-describedby="vaultIntro">
     <form>
       <header>

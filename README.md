@@ -1,5 +1,9 @@
 <div align="center">
-  <img src="frontend/brand-logo.png" alt="Math Agent Logo" width="84" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="frontend/brand-logo-dark-squircle.png" />
+    <source media="(prefers-color-scheme: light)" srcset="frontend/brand-logo-squircle.png" />
+    <img src="frontend/brand-logo-squircle.png" alt="Math Agent Logo" width="84" />
+  </picture>
   <h1>Math Agent</h1>
   <p><strong>面向严肃数学学习、原版教材伴读与证明训练的本地研究型 AI 工作台</strong></p>
   <p>连接原版 PDF 教材 · 受控符号计算 · 知识图谱 · 定向练习与间隔复习 · Obsidian 知识库</p>

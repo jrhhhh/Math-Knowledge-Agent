@@ -466,7 +466,7 @@ function setConversationSwitchBusy(busy) {
 }
 
 
-const welcomeMarkup = `<div class="chat-welcome"><div class="chat-welcome-top"><img class="welcome-logo" src="./brand-logo.png" alt="" width="54" height="54" aria-hidden="true" /><div class="chat-welcome-content"><b>从一个数学问题开始</b><p>对话会保存定义、条件与推导步骤；你可以继续追问任意一步，或切换至提示与证明审查模式。</p></div></div><div class="chat-welcome-content"><div class="prompt-gallery" aria-label="示例数学问题"><button type="button" data-example-prompt="证明连续映射把紧集映为紧集。"><small>01 · 拓扑</small><strong>连续映射如何保紧？</strong><em>展开证明 →</em></button><button type="button" data-example-prompt="为什么一致收敛的连续函数列，其极限函数仍连续？"><small>02 · 分析</small><strong>一致收敛为何保连续？</strong><em>梳理条件 →</em></button><button type="button" data-example-prompt="特征值相同的两个矩阵一定相似吗？请给出证明或反例。"><small>03 · 代数</small><strong>同特征值矩阵一定相似吗？</strong><em>寻找反例 →</em></button></div></div></div>`;
+const welcomeMarkup = `<div class="chat-welcome"><div class="chat-welcome-top"><img class="welcome-logo" src="./brand-logo.png?v=4" alt="" width="54" height="54" aria-hidden="true" /><div class="chat-welcome-content"><b>从一个数学问题开始</b><p>对话会保存定义、条件与推导步骤；你可以继续追问任意一步，或切换至提示与证明审查模式。</p></div></div><div class="chat-welcome-content"><div class="prompt-gallery" aria-label="示例数学问题"><button type="button" data-example-prompt="证明连续映射把紧集映为紧集。"><small>01 · 拓扑</small><strong>连续映射如何保紧？</strong><em>展开证明 →</em></button><button type="button" data-example-prompt="为什么一致收敛的连续函数列，其极限函数仍连续？"><small>02 · 分析</small><strong>一致收敛为何保连续？</strong><em>梳理条件 →</em></button><button type="button" data-example-prompt="特征值相同的两个矩阵一定相似吗？请给出证明或反例。"><small>03 · 代数</small><strong>同特征值矩阵一定相似吗？</strong><em>寻找反例 →</em></button></div></div></div>`;
 
 const messageStore = new Map();
 let inspectedMessageId = null;
@@ -831,6 +831,7 @@ function renderConversation(data) {
   window.MathWorkspace?.restoreContext(messages);
   if (!messages.length) {
     $('chatTimeline').innerHTML = welcomeMarkup;
+    window.MathStudioUI?.syncBrandLogos?.();
     return;
   }
   messages.forEach(message => appendChatMessage(message));

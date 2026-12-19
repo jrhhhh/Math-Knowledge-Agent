@@ -9,15 +9,35 @@
      1. Theme Switcher (Glacier Liquid Glass <-> Abyssal Sapphire Glass)
      ------------------------------------------------------------------ */
   const THEME_KEY = 'math-agent-theme';
+  const LOGO_LIGHT = './brand-logo.png?v=4';
+  const LOGO_DARK = './brand-logo-dark.png?v=4';
+  const FAVICON_LIGHT = './brand-logo-squircle.png?v=4';
+  const FAVICON_DARK = './brand-logo-dark-squircle.png?v=4';
   const themeBtn = getEl('themeToggle');
   const themeMobileBtn = getEl('themeToggleMobile');
   const themeMeta = document.querySelector('meta[name="theme-color"]');
+
+  function getBrandLogoSrc(theme = document.documentElement.dataset.theme) {
+    return theme === 'dark' ? LOGO_DARK : LOGO_LIGHT;
+  }
+
+  function syncBrandLogos(theme = document.documentElement.dataset.theme) {
+    const isDark = theme === 'dark';
+    const src = isDark ? LOGO_DARK : LOGO_LIGHT;
+    document.querySelectorAll('.brand-logo, .welcome-logo, .cmd-head-logo').forEach((img) => {
+      if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+    });
+    const fav = document.querySelector('link[rel="icon"]');
+    const favHref = isDark ? FAVICON_DARK : FAVICON_LIGHT;
+    if (fav && fav.getAttribute('href') !== favHref) fav.setAttribute('href', favHref);
+  }
 
   function applyTheme(theme) {
     const next = theme === 'dark' ? 'dark' : 'light';
     document.documentElement.dataset.theme = next;
     localStorage.setItem(THEME_KEY, next);
     if (themeMeta) themeMeta.content = next === 'dark' ? '#071122' : '#E2EEF9';
+    syncBrandLogos(next);
     if (themeBtn) {
       themeBtn.dataset.uiIcon = next === 'dark' ? 'sun' : 'moon';
       const label = themeBtn.querySelector('span');
@@ -688,7 +708,7 @@
     palette.setAttribute('aria-label', '快速跳转与搜索');
     palette.innerHTML = `
       <div class="cmd-head">
-        <img class="cmd-head-logo" src="./brand-logo.png" alt="" aria-hidden="true" />
+        <img class="cmd-head-logo" src="${getBrandLogoSrc()}" alt="" aria-hidden="true" />
         <span class="cmd-head-icon" data-ui-icon="search" aria-hidden="true"></span>
         <input id="cmdInput" type="search" placeholder="搜索知识点、历史对话或跳转工作区…" autocomplete="off" />
         <span class="cmd-esc">ESC</span>
@@ -955,5 +975,5 @@
     new MutationObserver(scheduleToastHide).observe(toast, { attributes: true, attributeFilter: ['class'], childList: true, characterData: true });
   }
 
-  window.MathStudioUI = { applyTheme, syncModeThumb, syncResourceThumb, openPalette, openShortcuts };
+  window.MathStudioUI = { applyTheme, syncBrandLogos, getBrandLogoSrc, syncModeThumb, syncResourceThumb, openPalette, openShortcuts };
 })();
