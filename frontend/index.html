@@ -8,9 +8,13 @@
   <title>Math Agent · 数学学习工作台</title>
   <link rel="icon" type="image/png" href="./brand-logo-squircle.png?v=4" />
   <link rel="stylesheet" href="./pdf-reader-vendor.css?v=scope-1" />
-  <link rel="stylesheet" href="./design-tokens.css?v=2" />
-  <link rel="stylesheet" href="./design-shell.css?v=2" />
-  <link rel="stylesheet" href="./design-workspaces.css?v=13" />
+  <link rel="stylesheet" href="./design-tokens.css?v=3" />
+  <link rel="stylesheet" href="./design-shell.css?v=3" />
+  <link rel="stylesheet" href="./ws-chat.css?v=1" />
+  <link rel="stylesheet" href="./ws-graph.css?v=1" />
+  <link rel="stylesheet" href="./ws-reader.css?v=1" />
+  <link rel="stylesheet" href="./ws-lab-practice.css?v=1" />
+  <link rel="stylesheet" href="./ws-notes-admin.css?v=1" />
   <script>
     window.MathJax = {
       tex: {
@@ -74,7 +78,7 @@
         <aside class="conversation-rail">
           <div class="conversation-rail-head"><span class="section-label">历史对话</span><button type="button" id="newConversation" aria-label="新建对话">＋</button></div>
           <div class="conversation-search-wrap"><input id="conversationSearch" class="conversation-search" type="search" maxlength="100" placeholder="搜索历史对话…" aria-label="搜索历史对话" /></div>
-          <div id="conversationList" class="conversation-list"><span>正在载入对话…</span></div>
+          <div id="conversationList" class="conversation-list"><div class="glass-skeleton-list" aria-label="正在载入对话"><div class="glass-skeleton"></div><div class="glass-skeleton"></div><div class="glass-skeleton"></div><div class="glass-skeleton"></div></div></div>
           <div class="conversation-rail-foot">对话与知识线索保存于本地</div>
         </aside>
         <div class="chat-stage">
@@ -180,7 +184,7 @@
         <div class="panel answer-panel"><div class="panel-heading"><div><span class="section-label">推理与依据</span><h3>推理结果</h3></div><span id="answerStatus" class="muted">等待提问</span></div><div id="answer" class="answer empty-state">你的数学解答会显示在这里。</div></div>
         <div class="panel concepts-panel"><div class="panel-heading"><div><span class="section-label">关联概念</span><h3>相关知识点</h3></div><span id="conceptCount" class="count">0</span></div><div id="concepts" class="concept-list"><div class="empty-state">提问后显示相关概念</div></div></div>
       </section>
-      <section class="panel graph-panel" id="graph"><div class="panel-heading"><div><span class="section-label">知识图谱</span><h3>知识关系网络</h3></div><div class="graph-tools"><button type="button" class="vault-trigger" data-open-vault>导出到 Obsidian</button><span id="graphStatus" class="muted">正在加载</span><button type="button" id="cancelGraphCandidate" class="graph-cancel hidden">取消候选</button><button type="button" id="saveGraphButton" class="graph-save hidden">校验并保存</button></div></div><div id="graphCanvas" class="graph-canvas"><div class="empty-state">加载知识图谱中…</div></div><div id="legend" class="legend"></div><details id="graphHistory" class="graph-history"><summary>候选图谱历史</summary><div class="candidate-filter"><label for="candidateStatusFilter">状态</label><select id="candidateStatusFilter"><option value="">全部</option><option value="pending">待审核</option><option value="needs_review">需复核</option><option value="validated">已校验</option><option value="saved">已保存</option><option value="rejected">已拒绝</option><option value="cancelled">已取消</option></select></div><div id="candidateList" class="candidate-list"><span class="muted">正在加载候选记录…</span></div></details><details id="graphEvidenceReview" class="graph-evidence-review" hidden><summary>教材原页证据 <span id="graphEvidenceProgress"></span></summary><p>逐项核对知识点和关系。对不确定的关系，请先在“审核并编辑候选图谱”中删除；不要用相邻出现的文字代替关系依据。</p><div id="graphEvidenceItems"></div></details><details id="graphEditorPanel" class="graph-editor"><summary>审核并编辑候选图谱</summary><p>可修改节点或关系；无法判断方向或仅共同出现的关系请删除。应用后需要重新核对教材出处并校验。</p><textarea id="graphEditor" spellcheck="false" aria-label="候选图谱 JSON"></textarea><button type="button" id="applyGraphEdit" class="graph-edit-button">应用修改</button></details></section>
+      <section class="panel graph-panel" id="graph"><div class="panel-heading"><div><span class="section-label">知识图谱</span><h3>知识关系网络</h3></div><div class="graph-tools"><button type="button" class="vault-trigger" data-open-vault>导出到 Obsidian</button><span id="graphStatus" class="muted">正在加载</span><button type="button" id="cancelGraphCandidate" class="graph-cancel hidden">取消候选</button><button type="button" id="saveGraphButton" class="graph-save hidden">校验并保存</button></div></div><div id="graphCanvas" class="graph-canvas"><div class="glass-skeleton-list" style="padding:24px;" aria-label="加载知识图谱中"><div class="glass-skeleton is-tall"></div><div class="glass-skeleton"></div><div class="glass-skeleton"></div></div></div><div id="legend" class="legend"></div><details id="graphHistory" class="graph-history"><summary>候选图谱历史</summary><div class="candidate-filter"><label for="candidateStatusFilter">状态</label><select id="candidateStatusFilter"><option value="">全部</option><option value="pending">待审核</option><option value="needs_review">需复核</option><option value="validated">已校验</option><option value="saved">已保存</option><option value="rejected">已拒绝</option><option value="cancelled">已取消</option></select></div><div id="candidateList" class="candidate-list"><span class="muted">正在加载候选记录…</span></div></details><details id="graphEvidenceReview" class="graph-evidence-review" hidden><summary>教材原页证据 <span id="graphEvidenceProgress"></span></summary><p>逐项核对知识点和关系。对不确定的关系，请先在“审核并编辑候选图谱”中删除；不要用相邻出现的文字代替关系依据。</p><div id="graphEvidenceItems"></div></details><details id="graphEditorPanel" class="graph-editor"><summary>审核并编辑候选图谱</summary><p>可修改节点或关系；无法判断方向或仅共同出现的关系请删除。应用后需要重新核对教材出处并校验。</p><textarea id="graphEditor" spellcheck="false" aria-label="候选图谱 JSON"></textarea><button type="button" id="applyGraphEdit" class="graph-edit-button">应用修改</button></details></section>
       <section class="management-workbench panel" id="management" aria-label="管理工作区"><div class="panel-heading"><div><span class="section-label">系统运维</span><h2>管理与审核</h2></div><p>运行状态、后台任务和资料维护。</p></div><details id="learningMetrics" class="learning-metrics"><summary>学习闭环与使用记录</summary><div class="metrics-toolbar"><label>统计范围<select id="metricsDays"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="0">全部记录</option></select></label><button type="button" id="refreshLearningMetrics">刷新</button><button type="button" id="exportLearningMetrics" disabled>导出明细 JSON</button></div><p id="metricsStatus" role="status"></p><div id="metricsCards" class="metrics-cards"></div><p id="metricsVisits"></p><details><summary>统计口径与限制</summary><p>同一时间范围内有作答的题目为统一分母。每一步按题目去重，反馈后再练要求新作答晚于前次人工审核；延迟独立完成还要求至少相隔 24 小时、审核正确、独立、无提示且非修订。未审核作答不计正确。</p><p>审核等待为提交至当前审核时间的中位数；重复审核会覆盖该时间。回答帮助度按每份回答最新评分去重。访问按上海日期每日去重，仅本地记录，刷新不会增加活跃天数。历史未采集的回访无法恢复；这些统计不证明学习效果提升。</p></details><details><summary>查看原始记录编号与时间</summary><div id="metricsEvidence"></div></details></details><div id="managementTools"></div></section>
       <section id="course-reader" class="course-reader workspace-hidden" aria-label="教材工作台">
         <div class="cr-heading"><div><span class="section-label">教材</span><h2>原文对照与追问</h2></div><div class="cr-book-tools"><select id="crBook" aria-label="选择教材"><option value="">选择一本教材</option></select><button id="crImport" type="button" data-ui-icon="upload">导入 PDF</button><button id="crRefresh" type="button" data-ui-icon="refresh" aria-label="刷新教材">刷新</button></div></div>
@@ -272,31 +276,31 @@
   <script src="./graph-renderer.js?v=static-3"></script>
   <script src="./graph-taxonomy.js?v=galaxy-1"></script>
   <script src="./graph-galaxy.js?v=galaxy-2"></script>
-  <script src="./app.js?v=mod-4"></script>
+  <script src="./app.js?v=mod-5"></script>
   <script src="./chat-context.js?v=mod-1"></script>
-  <script src="./graph-inspector.js?v=mod-1"></script>
-  <script src="./management-panels.js?v=mod-1"></script>
+  <script src="./graph-inspector.js?v=mod-2"></script>
+  <script src="./management-panels.js?v=mod-2"></script>
   <script src="./practice.js?v=p0-1"></script>
   <script src="./review.js?v=p0-1"></script>
-  <script src="./graph-evidence-review.js?v=2"></script>
+  <script src="./graph-evidence-review.js?v=3"></script>
   <script src="./workspace.js?v=labels-1"></script>
   <script src="./evidence.js?v=final-1"></script>
   <script src="./concept-exercises.js?v=expanded-1"></script>
   <script src="./notes.js?v=labels-1"></script>
   <script src="./math-lab-core.js?v=final-1"></script>
-  <script src="./math-lab-extra.js?v=matrix-ui-1"></script>
-  <script src="./math-lab-explore.js?v=matrix-ui-1"></script>
+  <script src="./math-lab-extra.js?v=matrix-ui-2"></script>
+  <script src="./math-lab-explore.js?v=matrix-ui-2"></script>
   <script src="./math-lab-editors.js?v=matrix-ui-1"></script>
   <script src="./math-lab-motion.js?v=matrix-ui-1"></script>
-  <script src="./math-lab.js?v=matrix-ui-1"></script>
+  <script src="./math-lab.js?v=matrix-ui-2"></script>
   <script src="./textbooks.js?v=proofread-1"></script>
   <script src="./resource-library.js?v=graph-search-only-1"></script>
   <script src="./learning-metrics.js?v=final-1"></script>
   <script src="./graph-explorer.js?v=graph-fast-3"></script>
-  <script type="module" src="./course-reader.js?v=sympy-1"></script>
+  <script type="module" src="./course-reader.js?v=sympy-2"></script>
   <script src="./concept-workbench.js?v=labels-1"></script>
   <script src="./ui-interactions.js?v=graph-3"></script>
-  <script src="./design-interactions.js?v=mod-3"></script>
+  <script src="./design-interactions.js?v=mod-4"></script>
   <dialog id="obsidianVault" aria-labelledby="vaultTitle" aria-describedby="vaultIntro">
     <form>
       <header>

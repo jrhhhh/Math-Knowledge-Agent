@@ -36,11 +36,14 @@ function _lookupGraphConcept(id) {
   return null;
 }
 
-function _safeFillQuestion(promptText) {
+async function _safeFillQuestion(promptText) {
   const input = $('question');
   if (!input) return;
-  if (input.value.trim() && !window.confirm('输入框已有草稿，是否替换为新的提问内容？（也可取消后使用“＋ 加入对话上下文”）')) {
-    return;
+  if (input.value.trim()) {
+    const ok = window.MathDialog
+      ? await window.MathDialog.confirm({ title: '替换输入框草稿', message: '输入框已有草稿，是否替换为新的提问内容？（也可取消后使用“＋ 加入对话上下文”）', confirmText: '替换草稿' })
+      : window.confirm('输入框已有草稿，是否替换为新的提问内容？（也可取消后使用“＋ 加入对话上下文”）');
+    if (!ok) return;
   }
   MathWorkspace.setMode('explain');
   MathWorkspace.showView('ask');
@@ -310,7 +313,10 @@ async function openGraphConceptCard(concept, options = {}) {
       });
       body.querySelectorAll('[data-rel-del]').forEach(btn => btn.onclick = async () => {
         const rid = Number(btn.closest('.gc-rel-row').dataset.relId);
-        if (!window.confirm('确认删除这条知识关系？删除后不可自动撤销。')) return;
+        const ok = window.MathDialog
+          ? await window.MathDialog.confirm({ title: '删除知识关系', message: '确认删除这条知识关系？删除后不可自动撤销。', confirmText: '确认删除', danger: true })
+          : window.confirm('确认删除这条知识关系？删除后不可自动撤销。');
+        if (!ok) return;
         btn.disabled = true;
         try {
           const res = await fetch(`${API}/concepts/relations/${rid}`, { method: 'DELETE' });

@@ -23,15 +23,41 @@ const typeColor = { concept: '#55d8ff', theorem: '#ffcb68', property: '#bc8cff',
 
 function showMessage(text) { const hints = { timeout: '模型响应超时，请稍后重新提交。', rate_limit: '请求较频繁，请等待片刻后重试。', network: '请检查网络或后端服务是否在线。', server_error: '模型服务暂时异常，后台会继续重试。', invalid_response: '模型返回格式异常，请重新生成。' }; const inferred = text.includes('超时') ? 'timeout' : text.includes('频繁') || text.includes('限流') ? 'rate_limit' : text.includes('连接') || text.includes('网络') ? 'network' : text.includes('格式') ? 'invalid_response' : /失败|错误|异常/.test(text) ? lastAiErrorCode : ''; const hint = Object.prototype.hasOwnProperty.call(hints, inferred) ? ` ${hints[inferred]}` : ''; $('message').textContent = `${text}${hint}`; $('message').classList.remove('hidden'); }
 function clearMessage() { $('message').classList.add('hidden'); }
-function typesetMath(element) {
+let mathTypesetQueue = Promise.resolve();
+function annotateCopyableMath(element) {
+  try {
+    const items = window.MathJax?.startup?.document?.getMathItemsWithin?.(element);
+    if (!items) return;
+    for (const item of items) {
+      const root = item?.typesetRoot;
+      const tex = typeof item?.math === 'string' ? item.math.trim() : '';
+      if (!root || !tex) continue;
+      root.dataset.tex = item.display ? `\\[\n${tex}\n\\]` : `$${tex}$`;
+      root.dataset.texRaw = tex;
+      root.setAttribute('title', '点击复制 LaTeX 公式');
+      root.classList.add('mjx-copyable');
+    }
+  } catch (_) {}
+}
+
+function typesetMath(element, options = {}) {
   if (!element) return;
+  const { silent = false } = options;
   const source = element.textContent || '';
   const hasMath = /\\\(|\\\[|\$\$|\$[^\n$]+\$/.test(source);
   const render = () => {
     if (!window.MathJax?.typesetPromise) return false;
-    window.MathJax.typesetPromise([element]).then(() => {
-      if (hasMath && !element.querySelector('mjx-container, .mjx-container')) showMathRenderError(element);
-    }).catch(() => showMathRenderError(element));
+    mathTypesetQueue = mathTypesetQueue.then(() => {
+      if (!element.isConnected) return;
+      try { window.MathJax.typesetClear?.([element]); } catch (_) {}
+      return window.MathJax.typesetPromise([element]).then(() => {
+        if (!element.isConnected) return;
+        annotateCopyableMath(element);
+        if (!silent && hasMath && !element.querySelector('mjx-container, .mjx-container')) showMathRenderError(element);
+      });
+    }).catch(() => {
+      if (!silent && element.isConnected) showMathRenderError(element);
+    });
     return true;
   };
   if (render() || !hasMath || element.dataset.mathRenderWaiting) return;
@@ -39,11 +65,25 @@ function typesetMath(element) {
   const started = Date.now();
   const retry = () => {
     if (render()) { delete element.dataset.mathRenderWaiting; return; }
-    if (Date.now() - started >= 8000) { delete element.dataset.mathRenderWaiting; showMathRenderError(element); return; }
+    if (Date.now() - started >= 8000) { delete element.dataset.mathRenderWaiting; if (!silent) showMathRenderError(element); return; }
     window.setTimeout(retry, 120);
   };
   retry();
 }
+
+document.addEventListener('click', async (event) => {
+  const mjx = event.target?.closest?.('mjx-container.mjx-copyable[data-tex]');
+  if (!mjx) return;
+  if (window.getSelection?.()?.toString()?.trim()) return;
+  const tex = mjx.dataset.tex;
+  if (!tex) return;
+  try {
+    await navigator.clipboard.writeText(tex);
+    mjx.classList.add('is-copied');
+    window.setTimeout(() => mjx.classList.remove('is-copied'), 900);
+    showMessage(`已复制 LaTeX：${(mjx.dataset.texRaw || tex).slice(0, 48)}${(mjx.dataset.texRaw || '').length > 48 ? '…' : ''}`);
+  } catch (_) {}
+});
 function showMathRenderError(element) {
   if (!element || element.querySelector('.math-render-error')) return;
   const panel = document.createElement('details');
@@ -213,7 +253,7 @@ async function generateRelatedGraph() {
 }
 async function applyGraphEdit() { if (!activeCandidateId) return; let graph; try { graph = JSON.parse($('graphEditor').value); } catch (error) { showMessage('编辑内容不是合法 JSON，请检查后再应用。'); return; } const button = $('applyGraphEdit'); button.disabled = true; button.textContent = '保存修改中…'; try { const response = await fetch(`${API}/ai/graph-candidates/${activeCandidateId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ graph }) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '修改失败'); await loadCandidate(activeCandidateId); $('saveGraphButton').classList.remove('hidden'); $('saveGraphButton').textContent = '校验并保存'; $('graphStatus').textContent = '已修改 · 待重新校验'; showMessage('图谱修改已保存，请重新核对出处后校验。'); } catch (error) { showMessage(`无法应用图谱修改：${error.message}`); } finally { button.disabled = false; button.textContent = '应用修改'; } }
 async function loadCandidate(candidateId) { try { const response = await fetch(`${API}/ai/graph-candidates/${candidateId}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '候选图谱读取失败'); activeCandidateId = data.id; activeGraphEvidence = data.evidence || []; $('graphEditor').value = JSON.stringify(data.knowledge_graph, null, 2); $('graphEditorPanel').open = false; $('saveGraphButton').classList.toggle('hidden', ['saved','cancelled'].includes(data.status)); $('saveGraphButton').textContent = '校验并保存'; $('cancelGraphCandidate').classList.toggle('hidden', data.status === 'saved'); $('cancelGraphCandidate').textContent = data.status === 'cancelled' ? '恢复候选' : '取消候选'; renderGraph(data.knowledge_graph); window.MathGraphEvidenceReview?.render(data); loadCandidateEvents(candidateId); const statusText = {pending:'待审核', needs_review:'需复核', validated:'已校验', saved:'已保存', rejected:'已拒绝', cancelled:'已取消'}[data.status] || data.status; showMessage(`已载入候选图谱：${statusText}`); } catch (error) { showMessage(`无法载入候选图谱：${error.message}`); } }
-async function toggleGraphCandidate() { if (!activeCandidateId) return; const button = $('cancelGraphCandidate'), restore = button.textContent === '恢复候选'; if (!restore && !window.confirm('取消这个候选图谱？它会留在历史中，之后可以恢复。')) return; button.disabled = true; try { const response = await fetch(`${API}/ai/graph-candidates/${activeCandidateId}/${restore ? 'restore' : 'cancel'}`, {method:'POST'}); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '操作失败'); await loadCandidate(activeCandidateId); await loadCandidateHistory(); await loadCandidateStats(); showMessage(restore ? '候选已恢复，请重新校验后保存。' : '候选已取消；可在历史中恢复。'); } catch (error) { showMessage(error.message); } finally { button.disabled = false; } }
+async function toggleGraphCandidate() { if (!activeCandidateId) return; const button = $('cancelGraphCandidate'), restore = button.textContent === '恢复候选'; if (!restore) { const ok = window.MathDialog ? await window.MathDialog.confirm({ title: '取消候选图谱', message: '取消这个候选图谱？它会留在历史中，之后可以恢复。', confirmText: '取消候选', danger: true }) : window.confirm('取消这个候选图谱？它会留在历史中，之后可以恢复。'); if (!ok) return; } button.disabled = true; try { const response = await fetch(`${API}/ai/graph-candidates/${activeCandidateId}/${restore ? 'restore' : 'cancel'}`, {method:'POST'}); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '操作失败'); await loadCandidate(activeCandidateId); await loadCandidateHistory(); await loadCandidateStats(); showMessage(restore ? '候选已恢复，请重新校验后保存。' : '候选已取消；可在历史中恢复。'); } catch (error) { showMessage(error.message); } finally { button.disabled = false; } }
 async function loadCandidateEvents(candidateId) { try { const response = await fetch(`${API}/ai/graph-candidates/${candidateId}/events`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '事件读取失败'); let timeline = $('candidateTimeline'); if (!timeline) { timeline = document.createElement('div'); timeline.id = 'candidateTimeline'; timeline.className = 'candidate-timeline'; $('graphEditorPanel').appendChild(timeline); } const names = { generated: 'AI 生成', edited: '人工编辑', validated: '校验通过', rejected: '校验拒绝', validation_failed: '校验异常', relation_conflict: '关系冲突处理', saved: '写入知识库', cancelled:'取消候选', restored:'恢复候选', evidence_verified:'教材出处已核对' }; const detailText = event => event.action === 'relation_conflict' ? `${event.detail.action === 'replaced' ? '已替换' : '已跳过'}：${event.detail.old_relations?.join(', ')} → ${event.detail.new_relation}（优先级 ${event.detail.old_priority} / ${event.detail.new_priority}）` : ''; timeline.innerHTML = `<b>审核记录</b>${(data.events || []).map(event => `<div><span>${escapeHtml(names[event.action] || event.action)}${detailText(event) ? ` · ${escapeHtml(detailText(event))}` : ''}</span><small>${escapeHtml(event.created_at || '')}</small></div>`).join('') || '<span class="muted">暂无记录</span>'}`; } catch (error) {} }
 function candidateLabel(question) { const first = String(question || '').split('\n')[0].replace(/ · 版本 [0-9a-f]{16,}.*/, '').trim(); if (first && !first.startsWith('根据以下当前对话')) return first.slice(0, 90); const match = String(question || '').match(/用户(?:（[^）]*）)?：\s*([^\n]+)/); return (match ? match[1] : first).slice(0, 90) || '未命名候选图谱'; }
 async function loadCandidateHistory() { try { const status = $('candidateStatusFilter').value; const query = status ? `?status=${encodeURIComponent(status)}&limit=12` : '?limit=12'; const response = await fetch(`${API}/ai/graph-candidates${query}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '候选记录读取失败'); const statusNames = { pending: '待审核', needs_review: '需复核', validated: '已校验', saved: '已保存', rejected: '已拒绝', cancelled: '已取消' }; $('candidateList').innerHTML = data.items.length ? data.items.map(item => `<button type="button" class="candidate-item" data-candidate-id="${item.id}" title="${escapeHtml(candidateLabel(item.question))}"><span class="candidate-question">${escapeHtml(candidateLabel(item.question))}</span><span class="candidate-meta"><b class="candidate-status status-${escapeHtml(item.status)}">${escapeHtml(statusNames[item.status] || item.status)}</b><span>${item.node_count} 节点 · ${item.edge_count} 关系</span></span></button>`).join('') : '<span class="muted">暂无符合条件的候选图谱</span>'; document.querySelectorAll('.candidate-item').forEach(item => item.addEventListener('click', () => loadCandidate(item.dataset.candidateId))); } catch (error) { $('candidateList').innerHTML = '<span class="muted">候选记录暂不可用</span>'; } }
@@ -255,10 +295,11 @@ function ensureConceptSearch() {
   const tools = $('graph').querySelector('.graph-tools');
   const search = document.createElement('div');
   search.className = 'concept-search';
-  search.innerHTML = '<input id="conceptSearch" type="search" placeholder="查询已有知识点" aria-label="查询已有知识点"><button type="button" id="conceptSearchButton">查询网络</button><div id="conceptSearchResults" class="concept-search-results" role="listbox"></div>';
+  search.innerHTML = '<input id="conceptSearch" type="search" placeholder="查询已有知识点" aria-label="查询已有知识点"><button type="button" id="conceptSearchButton">查询网络</button><button type="button" id="conceptSearchReset" class="concept-search-reset" hidden>返回全图</button><div id="conceptSearchResults" class="concept-search-results" role="listbox"></div>';
   tools?.parentElement?.insertAdjacentElement('afterend', search);
   const input = $('conceptSearch');
   const results = $('conceptSearchResults');
+  const resetBtn = $('conceptSearchReset');
   const runSearch = async () => {
     const query = input.value.trim();
     results.innerHTML = '<span>查询中…</span>';
@@ -277,6 +318,7 @@ function ensureConceptSearch() {
           renderGraph(network);
           $('graphStatus').textContent = loadedStatus;
           queueMicrotask(() => { $('graphStatus').textContent = loadedStatus; });
+          if (resetBtn) resetBtn.hidden = false;
           results.classList.remove('is-visible');
           showMessage(`已从数据库加载“${conceptLabel}”的已有知识网络。`);
         } catch (error) { showMessage(`知识网络加载失败：${error.message}`); }
@@ -285,11 +327,17 @@ function ensureConceptSearch() {
     } catch (error) { results.innerHTML = '<span>知识库查询暂不可用</span>'; results.classList.add('is-visible'); }
   };
   $('conceptSearchButton').addEventListener('click', runSearch);
+  resetBtn?.addEventListener('click', () => {
+    input.value = '';
+    resetBtn.hidden = true;
+    results.classList.remove('is-visible');
+    loadGraph();
+  });
   input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); runSearch(); } });
   document.addEventListener('click', event => { if (!search.contains(event.target)) results.classList.remove('is-visible'); });
 }
 
-async function loadGraph() { $('graphStatus').textContent = '加载中'; try { const response = await fetch(`${API}/concepts/graph`); if (!response.ok) throw Error('图谱请求失败'); renderGraph(await response.json()); } catch (error) { $('graphStatus').textContent = '暂不可用'; $('graphCanvas').innerHTML = '<div class="empty-state">请先启动后端服务</div>'; } }
+async function loadGraph() { $('graphStatus').textContent = '加载中'; const resetBtn = $('conceptSearchReset'); if (resetBtn) resetBtn.hidden = true; if (!activeGraphContext.nodes.length) $('graphCanvas').innerHTML = '<div class="glass-skeleton-list" style="padding:24px;"><div class="glass-skeleton is-tall"></div><div class="glass-skeleton"></div><div class="glass-skeleton"></div></div>'; try { const response = await fetch(`${API}/concepts/graph`); if (!response.ok) throw Error('图谱请求失败'); renderGraph(await response.json()); } catch (error) { $('graphStatus').textContent = '暂不可用'; $('graphCanvas').innerHTML = '<div class="empty-state">请先启动后端服务</div>'; } }
 function graphHash(value) { return [...String(value)].reduce((hash, char) => ((hash << 5) - hash + char.charCodeAt(0)) | 0, 0) >>> 0; }
 
 async function loadCandidateStats() {
@@ -367,7 +415,9 @@ async function batchSaveCandidates() {
     if (!previewResponse.ok) throw new Error(preview.detail || '预览失败');
     const validated = (preview.items || []).filter(item => item.status === 'validated');
     if (!validated.length) throw new Error('当前列表没有已通过校验的候选图谱。');
-    const confirmed = window.confirm(`将保存 ${validated.length} 张图谱，新增约 ${preview.summary?.new_concepts || 0} 个知识点。是否继续？`);
+    const confirmed = window.MathDialog
+      ? await window.MathDialog.confirm({ title: '批量保存已校验图谱', message: `将保存 ${validated.length} 张图谱，新增约 ${preview.summary?.new_concepts || 0} 个知识点。是否继续？`, confirmText: '确认保存' })
+      : window.confirm(`将保存 ${validated.length} 张图谱，新增约 ${preview.summary?.new_concepts || 0} 个知识点。是否继续？`);
     if (!confirmed) return;
     button.textContent = '批量保存中…';
     const response = await fetch(`${API}/ai/graph-candidates/batch-save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_ids: validated.map(item => item.candidate_id) }) });
@@ -952,22 +1002,76 @@ async function ensureConversation() {
   await createConversation();
 }
 
-async function renameActiveConversation() {
-  if (!activeConversationId) return;
-  const title = window.prompt('为这段数学对话命名', $('conversationTitle').textContent);
-  if (!title?.trim()) return;
+async function saveActiveConversationTitle(rawTitle) {
+  if (!activeConversationId) return false;
+  const trimmed = String(rawTitle || '').trim();
+  if (!trimmed || trimmed === $('conversationTitle').textContent.trim()) return false;
   try {
-    const response = await fetch(`${API}/conversations/${activeConversationId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title.trim() }) });
+    const response = await fetch(`${API}/conversations/${activeConversationId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: trimmed }) });
     const item = await response.json();
     if (!response.ok) throw new Error(item.detail || '重命名失败');
     $('conversationTitle').textContent = item.title;
     loadConversationList();
-  } catch (error) { showMessage(error.message); }
+    return true;
+  } catch (error) {
+    showMessage(error.message);
+    return false;
+  }
 }
+
+async function renameActiveConversation() {
+  if (!activeConversationId) return;
+  const currentTitle = $('conversationTitle').textContent.trim();
+  const title = window.MathDialog
+    ? await window.MathDialog.prompt({ title: '重命名数学对话', message: '输入便于回溯的主题名称（也支持双击标题原地编辑）。', defaultValue: currentTitle, placeholder: '例如：紧致性与一致连续推导', maxLength: 100, confirmText: '保存名称' })
+    : window.prompt('为这段数学对话命名', currentTitle);
+  if (!title?.trim()) return;
+  await saveActiveConversationTitle(title);
+}
+
+(() => {
+  const heading = $('conversationTitle');
+  if (!heading) return;
+  heading.title = '双击直接重命名对话';
+  heading.addEventListener('dblclick', () => {
+    if (!activeConversationId || heading.querySelector('input')) return;
+    const prev = heading.textContent.trim();
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'inline-title-input';
+    input.value = prev;
+    input.maxLength = 100;
+    input.setAttribute('aria-label', '编辑当前对话标题');
+    heading.textContent = '';
+    heading.appendChild(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const commit = async (save) => {
+      if (done) return;
+      done = true;
+      const next = input.value.trim();
+      heading.textContent = save && next ? next : prev;
+      if (save && next && next !== prev) {
+        const ok = await saveActiveConversationTitle(next);
+        if (!ok) heading.textContent = prev;
+      }
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); commit(true); }
+      else if (event.key === 'Escape') { event.preventDefault(); commit(false); }
+    });
+    input.addEventListener('blur', () => commit(true));
+  });
+})();
 
 async function deleteConversationById(id, title = '') {
   if (!id || conversationSwitchBusy || askController) return;
-  if (!window.confirm(`删除${title ? '“' + title + '”' : '这段对话'}及其消息？此操作不能撤销。`)) return;
+  const msg = `删除${title ? '“' + title + '”' : '这段对话'}及其全部消息？此操作不能撤销。`;
+  const ok = window.MathDialog
+    ? await window.MathDialog.confirm({ title: '删除对话', message: msg, confirmText: '确认删除', danger: true })
+    : window.confirm(msg);
+  if (!ok) return;
   setConversationSwitchBusy(true);
   let deletedActive = false;
   try {
@@ -1077,12 +1181,47 @@ async function requestConversationStream(question, signal, streamState, options 
   let buffer = '';
   let resultPayload = null;
   let renderTimer = 0;
+  let lastStreamSettledLen = 0;
+  let lastStreamTypesetAt = 0;
+
+  const findBalancedSettledBoundary = (text) => {
+    const splitAt = text.lastIndexOf('\n\n');
+    if (splitAt <= 0) return 0;
+    const prefix = text.slice(0, splitAt);
+    const fenceCount = (prefix.match(/```/g) || []).length;
+    if (fenceCount % 2 !== 0) return 0;
+    const displayDollar = (prefix.match(/\$\$/g) || []).length;
+    if (displayDollar % 2 !== 0) return 0;
+    const openBracket = (prefix.match(/\\\[/g) || []).length;
+    const closeBracket = (prefix.match(/\\\]/g) || []).length;
+    if (openBracket !== closeBracket) return 0;
+    return splitAt;
+  };
 
   const flushMarkdown = () => {
     renderTimer = 0;
     const bubble = streamState.assistantItem?.querySelector('.chat-bubble');
     if (!bubble) return;
-    bubble.innerHTML = renderChatMarkdown(streamState.rawText);
+    const boundary = findBalancedSettledBoundary(streamState.rawText);
+    const now = Date.now();
+    if (boundary > 0) {
+      let settledEl = bubble.querySelector(':scope > .stream-settled');
+      let liveEl = bubble.querySelector(':scope > .stream-live');
+      if (!settledEl || !liveEl) {
+        bubble.innerHTML = '<div class="stream-settled"></div><div class="stream-live"></div>';
+        settledEl = bubble.querySelector(':scope > .stream-settled');
+        liveEl = bubble.querySelector(':scope > .stream-live');
+      }
+      if (boundary > lastStreamSettledLen && (now - lastStreamTypesetAt >= 420 || lastStreamSettledLen === 0)) {
+        lastStreamSettledLen = boundary;
+        lastStreamTypesetAt = now;
+        settledEl.innerHTML = renderChatMarkdown(streamState.rawText.slice(0, boundary));
+        typesetMath(settledEl, { silent: true });
+      }
+      liveEl.innerHTML = renderChatMarkdown(streamState.rawText.slice(boundary + 2));
+    } else {
+      bubble.innerHTML = renderChatMarkdown(streamState.rawText);
+    }
     scrollTimelineToBottom(false);
   };
 
@@ -1201,6 +1340,7 @@ async function conversationAsk(event, options = {}) {
   if (!options.retryUserMessageId && !options.editMessageId && !options.overrideQuestion) {
     $('question').value = '';
     $('question').style.height = '';
+    window.MathDrafts?.clearChat?.();
   }
 
   try {
@@ -1584,6 +1724,7 @@ $('practiceForm')?.addEventListener('submit', async (event) => {
     if (!res.ok) throw new Error(data.detail || '提交作答失败');
     window.MathPractice?.clearRevision();
     $('practiceAnswer').value = '';
+    window.MathDrafts?.clearPractice?.();
     $('practiceIndependent').checked = false;
     await loadPracticeProblem();
     window.MathReview?.load();

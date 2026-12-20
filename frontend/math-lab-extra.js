@@ -31,10 +31,10 @@
     const low=Math.min(...values),high=Math.max(...values),span=high-low||1,n=data.terms.length;
     const X=i=>54+(i-1)/Math.max(1,n-1)*525,Y=v=>365-(v-low)/span*305;
     let out='<title>级数通项与部分和</title>';
-    for(let i=0;i<=5;i++){const y=60+i*61;out+=`<path d="M54 ${y}H579" stroke="#e0eaf2"/><text x="46" y="${y+4}" text-anchor="end" font-size="11">${fmt(high-span*i/5)}</text>`;}
-    out+=`<path d="M54 ${Y(0)}H579 M54 45V375" stroke="#8eaac0"/><text x="54" y="395">1</text><text x="579" y="395" text-anchor="end">${n}</text><text x="600" y="395">n</text>`;
-    if(data.limit!==null)out+=`<path d="M54 ${Y(data.limit)}H579" stroke="#58a58f" stroke-dasharray="5 5"/><text x="580" y="${Y(data.limit)-8}" text-anchor="end" fill="#488d7b">极限 ${fmt(data.limit)}</text>`;
-    out+=`<polyline points="${data.partial_sums.map((v,i)=>`${X(i+1)},${Y(v)}`).join(' ')}" fill="none" stroke="#367ee1" stroke-width="2.5"/>`;
+    for(let i=0;i<=5;i++){const y=60+i*61;out+=`<path d="M54 ${y}H579" stroke="var(--lab-grid)"/><text x="46" y="${y+4}" text-anchor="end" font-size="11">${fmt(high-span*i/5)}</text>`;}
+    out+=`<path d="M54 ${Y(0)}H579 M54 45V375" stroke="var(--lab-axis)"/><text x="54" y="395">1</text><text x="579" y="395" text-anchor="end">${n}</text><text x="600" y="395">n</text>`;
+    if(data.limit!==null)out+=`<path d="M54 ${Y(data.limit)}H579" stroke="#58a58f" stroke-dasharray="5 5"/><text x="580" y="${Y(data.limit)-8}" text-anchor="end" fill="var(--lab-limit-ink)">极限 ${fmt(data.limit)}</text>`;
+    out+=`<polyline points="${data.partial_sums.map((v,i)=>`${X(i+1)},${Y(v)}`).join(' ')}" fill="none" stroke="var(--lab-curve)" stroke-width="2.5"/>`;
     out+=data.terms.map((v,i)=>`<circle cx="${X(i+1)}" cy="${Y(v)}" r="${n>100?1.5:2.5}" fill="#c88d52"/>`).join('');
     byId('labPlot').innerHTML=out;
     byId('labResult').textContent=`S${n} = ${fmt(data.partial_sums[n-1])} · a${n} = ${fmt(data.terms[n-1])}${data.error!==null?' · 与级数和的误差 = '+fmt(data.error):''}`;
@@ -60,15 +60,15 @@
     let out='<title>二元函数三维曲面；可拖动旋转、滚轮缩放</title><defs><clipPath id="surfaceClip"><rect x="15" y="15" width="610" height="400"/></clipPath></defs><g clip-path="url(#surfaceClip)">';
     out+=cells.map(c=>c.markup).join('');
     for(const [label,a,b] of [['x',[-1,-1,-1],[1.15,-1,-1]],['y',[-1,-1,-1],[-1,1.15,-1]],['z',[-1,-1,-1],[-1,-1,1.15]]]){
-      const p=project(...a),q=project(...b);out+=`<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="#597e9a" stroke-width="1.6"/><text x="${q.x+5}" y="${q.y-5}" fill="#456a88" font-size="14">${label}</text>`;
+      const p=project(...a),q=project(...b);out+=`<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="var(--lab-axis)" stroke-width="1.6"/><text x="${q.x+5}" y="${q.y-5}" fill="var(--lab-ink)" font-size="14">${label}</text>`;
     }
     const p=d.point;
     if(d.show_linear_plane&&p.z!==null&&p.dx!==null&&p.dy!==null){
       const corners=[[-.4,-.4],[.4,-.4],[.4,.4],[-.4,.4]].map(([u,v])=>project((p.x+u*r)/r,(p.y+v*r)/r,(p.z+p.dx*u*r+p.dy*v*r-mid)/range));
       out+=`<polygon points="${corners.map(q=>`${q.x},${q.y}`).join(' ')}" fill="#dca35c44" stroke="#bd8b50" stroke-width="1.2"/>`;
     }
-    if(p.z!==null&&Math.abs(p.x)<=r&&Math.abs(p.y)<=r){const q=project(p.x/r,p.y/r,(p.z-mid)/range);out+=`<circle cx="${q.x}" cy="${q.y}" r="5" fill="#d2804f" stroke="white" stroke-width="2"/><text x="${q.x+9}" y="${q.y-9}" font-size="12">P</text>`;}
-    out+='</g><text x="24" y="430" font-size="11" fill="#7390a6">拖动旋转 · 滚轮缩放 · z 轴独立缩放</text>';
+    if(p.z!==null&&Math.abs(p.x)<=r&&Math.abs(p.y)<=r){const q=project(p.x/r,p.y/r,(p.z-mid)/range);out+=`<circle cx="${q.x}" cy="${q.y}" r="5" fill="#d2804f" stroke="var(--lab-halo)" stroke-width="2"/><text x="${q.x+9}" y="${q.y-9}" fill="var(--lab-ink)" font-size="12">P</text>`;}
+    out+='</g><text x="24" y="430" font-size="11" fill="var(--lab-ink-muted)">拖动旋转 · 滚轮缩放 · z 轴独立缩放</text>';
     byId('labPlot').innerHTML=out;
   }
   function render(kind,data){

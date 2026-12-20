@@ -46,7 +46,11 @@
       };
       const remove = article.querySelector('[data-evidence-remove]');
       if (remove) remove.onclick = async () => {
-        if (!window.confirm(`无法确认“${subject.label}”的关系类型或方向，移除这条关系？`)) return;
+        const msg = `无法确认“${subject.label}”的关系类型或方向，移除这条关系？`;
+        const ok = window.MathDialog
+          ? await window.MathDialog.confirm({ title: '移除未确认关系', message: msg, confirmText: '移除关系', danger: true })
+          : window.confirm(msg);
+        if (!ok) return;
         remove.disabled = true;
         try {
           const graph = structuredClone(candidate.knowledge_graph);

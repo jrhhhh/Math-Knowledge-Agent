@@ -44,6 +44,7 @@ function persist() {
   if (!book || !state || initializing) return;
   clearTimeout(saveTimer);
   const id = book.id, payload = { ...state, bookmarks: [...state.bookmarks] };
+  try { localStorage.setItem(`math-agent-cr-local-${id}`, JSON.stringify({ page: state.page, zoom: state.zoom, panel_ratio: state.panel_ratio, ts: Date.now() })); } catch {}
   saveTimer = setTimeout(() => {
     saveQueue = saveQueue.catch(() => {}).then(() => request(`/course-reader/books/${id}/state`, 'PUT', payload)).catch(e => notify(`阅读状态保存失败：${e.message}`));
   }, 250);
@@ -218,6 +219,11 @@ function renderReaderMarkdown(text) {
 }
 
 function math(element) {
+  if (!element) return;
+  if (typeof window.typesetMath === 'function') {
+    window.typesetMath(element, { silent: true });
+    return;
+  }
   if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise([element]).catch(() => {});
 }
 
@@ -420,7 +426,10 @@ function renderMessage(item) {
       withdraw.type = 'button'; withdraw.textContent = '标记为已纠正';
       withdraw.title = '保留历史记录，但今后的伴读和图谱生成不再引用这轮回答';
       withdraw.onclick = async () => {
-        if (!window.confirm('将这条回答标记为已纠正？它会保留在历史中，但不再参与伴读和图谱生成。')) return;
+        const ok = window.MathDialog
+          ? await window.MathDialog.confirm({ title: '标记为已纠正', message: '将这条回答标记为已纠正？它会保留在历史中，但不再参与伴读和图谱生成。', confirmText: '确认标记', danger: true })
+          : window.confirm('将这条回答标记为已纠正？它会保留在历史中，但不再参与伴读和图谱生成。');
+        if (!ok) return;
         withdraw.disabled = true;
         try {
           await request(`/course-reader/books/${ctx.document_id}/conversations/${item.conversation_id || conversation}/messages/${item.id}/supersede`, 'POST', {});
@@ -583,6 +592,13 @@ async function openBook(id) {
   try {
     const [loaded, saved] = await Promise.all([request(`/textbooks/${id}`), request(`/course-reader/books/${id}/state`)]);
     if (version !== loadVersion) return;
+    let localSnap = null;
+    try { localSnap = JSON.parse(localStorage.getItem(`math-agent-cr-local-${id}`) || 'null'); } catch {}
+    if (localSnap && (!saved.updated_at || (localSnap.ts && localSnap.ts > Date.parse(saved.updated_at || 0)))) {
+      if (Number.isFinite(localSnap.page) && localSnap.page >= 1) saved.page = localSnap.page;
+      if (Number.isFinite(localSnap.zoom) && localSnap.zoom > 0) saved.zoom = localSnap.zoom;
+      if (Number.isFinite(localSnap.panel_ratio) && localSnap.panel_ratio >= 0.35 && localSnap.panel_ratio <= 0.75) saved.panel_ratio = localSnap.panel_ratio;
+    }
     book = loaded; state = saved; selection = null;
     $('crSelection').hidden = true;
     $('crScope').value = 'page';
@@ -1249,7 +1265,10 @@ async function enter() {
 
 document.addEventListener('workspacechange', e => { if (e.detail.view === 'course-reader') enter(); else flushState(); });
 window.addEventListener('pagehide', () => {
-  if (book && state) fetch(`${API}/course-reader/books/${book.id}/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state), keepalive: true }).catch(() => {});
+  if (book && state) {
+    try { localStorage.setItem(`math-agent-cr-local-${book.id}`, JSON.stringify({ page: state.page, zoom: state.zoom, panel_ratio: state.panel_ratio, ts: Date.now() })); } catch {}
+    fetch(`${API}/course-reader/books/${book.id}/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state), keepalive: true }).catch(() => {});
+  }
 });
 window.addEventListener('resize', () => { if (window.MathWorkspace?.view === 'course-reader' && book) requestAnimationFrame(fitZoom); });
 if (window.MathWorkspace?.view === 'course-reader') enter();

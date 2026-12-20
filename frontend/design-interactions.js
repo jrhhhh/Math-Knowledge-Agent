@@ -598,7 +598,8 @@
       copyBtn.className = 'msg-copy-btn';
       copyBtn.dataset.uiIcon = 'copy';
       copyBtn.textContent = '复制';
-      copyBtn.setAttribute('aria-label', '复制回答内容');
+      copyBtn.title = '复制原始 Markdown / LaTeX';
+      copyBtn.setAttribute('aria-label', '复制回答内容（Markdown / LaTeX）');
       copyBtn.addEventListener('click', async () => {
         const text = (msg.dataset.rawContent || msg.querySelector('.chat-bubble')?.textContent || '').trim();
         if (!text) return;
@@ -974,6 +975,252 @@
     toast.addEventListener('pointerleave', scheduleToastHide);
     new MutationObserver(scheduleToastHide).observe(toast, { attributes: true, attributeFilter: ['class'], childList: true, characterData: true });
   }
+
+  /* ------------------------------------------------------------------
+     13. Toast Auto-Dismiss & Liquid Glass Confirm / Prompt Dialogs
+     ------------------------------------------------------------------ */
+  let modalQueue = Promise.resolve();
+  let glassModal = getEl('mathGlassModal');
+  if (!glassModal) {
+    glassModal = document.createElement('dialog');
+    glassModal.id = 'mathGlassModal';
+    glassModal.className = 'glass-modal';
+    glassModal.setAttribute('aria-modal', 'true');
+    glassModal.innerHTML = `
+      <form class="glass-modal-form" method="dialog">
+        <div class="glass-modal-head">
+          <h3 id="glassModalTitle">确认操作</h3>
+          <button type="button" class="glass-modal-close" data-modal-cancel aria-label="关闭弹窗">×</button>
+        </div>
+        <p id="glassModalMessage" class="glass-modal-msg"></p>
+        <input id="glassModalInput" class="glass-modal-input" type="text" hidden />
+        <div class="glass-modal-actions">
+          <button type="button" class="glass-modal-btn is-cancel" data-modal-cancel>取消</button>
+          <button type="submit" class="glass-modal-btn is-confirm" id="glassModalConfirm">确认</button>
+        </div>
+      </form>
+    `;
+    document.body.appendChild(glassModal);
+  }
+
+  function openGlassModal(options = {}) {
+    const task = modalQueue.then(() => new Promise((resolve) => {
+      const {
+        mode = 'confirm',
+        title = mode === 'prompt' ? '输入内容' : '确认操作',
+        message = '',
+        defaultValue = '',
+        placeholder = '',
+        maxLength = 120,
+        confirmText = mode === 'prompt' ? '保存' : '确认',
+        cancelText = '取消',
+        danger = false,
+      } = options;
+
+      const titleEl = getEl('glassModalTitle');
+      const msgEl = getEl('glassModalMessage');
+      const inputEl = getEl('glassModalInput');
+      const confirmBtn = getEl('glassModalConfirm');
+      const cancelBtn = glassModal.querySelector('.glass-modal-btn.is-cancel');
+      const form = glassModal.querySelector('form');
+
+      titleEl.textContent = title;
+      msgEl.textContent = message;
+      msgEl.hidden = !message;
+      confirmBtn.textContent = confirmText;
+      confirmBtn.className = `glass-modal-btn ${danger ? 'is-danger' : 'is-confirm'}`;
+      cancelBtn.textContent = cancelText;
+
+      if (mode === 'prompt') {
+        inputEl.hidden = false;
+        inputEl.value = String(defaultValue ?? '');
+        inputEl.placeholder = placeholder;
+        inputEl.maxLength = maxLength;
+      } else {
+        inputEl.hidden = true;
+        inputEl.value = '';
+      }
+
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (glassModal.open) glassModal.close();
+        resolve(value);
+      };
+
+      const onSubmit = (event) => {
+        event.preventDefault();
+        finish(mode === 'prompt' ? inputEl.value : true);
+      };
+      const onCancelClick = () => finish(mode === 'prompt' ? null : false);
+      const onBackdrop = (event) => { if (event.target === glassModal) finish(mode === 'prompt' ? null : false); };
+      const onDialogCancel = (event) => { event.preventDefault(); finish(mode === 'prompt' ? null : false); };
+
+      const cancelButtons = [...glassModal.querySelectorAll('[data-modal-cancel]')];
+      function cleanup() {
+        form.removeEventListener('submit', onSubmit);
+        cancelButtons.forEach((btn) => btn.removeEventListener('click', onCancelClick));
+        glassModal.removeEventListener('click', onBackdrop);
+        glassModal.removeEventListener('cancel', onDialogCancel);
+      }
+
+      form.addEventListener('submit', onSubmit);
+      cancelButtons.forEach((btn) => btn.addEventListener('click', onCancelClick));
+      glassModal.addEventListener('click', onBackdrop);
+      glassModal.addEventListener('cancel', onDialogCancel);
+
+      if (!glassModal.open) glassModal.showModal();
+      requestAnimationFrame(() => {
+        if (mode === 'prompt') {
+          inputEl.focus();
+          inputEl.select();
+        } else if (danger) {
+          cancelBtn.focus();
+        } else {
+          confirmBtn.focus();
+        }
+      });
+    }));
+    modalQueue = task.catch(() => {});
+    return task;
+  }
+
+  window.MathDialog = {
+    confirm(messageOrOpts, opts = {}) {
+      const config = typeof messageOrOpts === 'string' ? { message: messageOrOpts, ...opts } : (messageOrOpts || {});
+      return openGlassModal({ mode: 'confirm', ...config });
+    },
+    prompt(messageOrOpts, defaultValue = '', opts = {}) {
+      const config = typeof messageOrOpts === 'string'
+        ? { title: messageOrOpts, defaultValue, ...opts }
+        : (messageOrOpts || {});
+      return openGlassModal({ mode: 'prompt', ...config });
+    },
+  };
+
+  /* ------------------------------------------------------------------
+     14. Selection Quote-to-Follow-up Popover (Chat Bubbles)
+     ------------------------------------------------------------------ */
+  let quoteBar = getEl('quoteSelectionBar');
+  if (!quoteBar) {
+    quoteBar = document.createElement('div');
+    quoteBar.id = 'quoteSelectionBar';
+    quoteBar.className = 'quote-selection-bar';
+    quoteBar.hidden = true;
+    quoteBar.setAttribute('role', 'toolbar');
+    quoteBar.setAttribute('aria-label', '选中内容快捷操作');
+    quoteBar.innerHTML = '<button type="button" data-quote-ask>引用追问 ↗</button><button type="button" data-quote-copy>复制</button>';
+    document.body.appendChild(quoteBar);
+  }
+  let activeQuoteText = '';
+  const hideQuoteBar = () => { quoteBar.hidden = true; activeQuoteText = ''; };
+
+  function updateQuoteBar() {
+    const sel = window.getSelection?.();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) { hideQuoteBar(); return; }
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (text.length < 3 || text.length > 600) { hideQuoteBar(); return; }
+    const anchorEl = sel.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+    const bubble = anchorEl?.closest?.('#chatTimeline .chat-message.assistant .chat-bubble');
+    if (!bubble) { hideQuoteBar(); return; }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) { hideQuoteBar(); return; }
+    activeQuoteText = text;
+    quoteBar.hidden = false;
+    const barW = quoteBar.offsetWidth || 156;
+    const left = Math.max(10, Math.min(window.innerWidth - barW - 10, rect.left + rect.width / 2 - barW / 2));
+    const top = Math.max(10, rect.top - 42);
+    quoteBar.style.left = `${left}px`;
+    quoteBar.style.top = `${top}px`;
+  }
+
+  document.addEventListener('mouseup', () => window.setTimeout(updateQuoteBar, 10));
+  document.addEventListener('keyup', (event) => { if (event.shiftKey) updateQuoteBar(); else if (event.key === 'Escape') hideQuoteBar(); });
+  document.addEventListener('pointerdown', (event) => { if (!quoteBar.contains(event.target)) hideQuoteBar(); });
+  timeline?.addEventListener('scroll', hideQuoteBar, { passive: true });
+
+  quoteBar.querySelector('[data-quote-ask]')?.addEventListener('click', () => {
+    const snippet = activeQuoteText;
+    hideQuoteBar();
+    window.getSelection?.()?.removeAllRanges?.();
+    if (!snippet || !questionInput) return;
+    const clipped = snippet.length > 260 ? `${snippet.slice(0, 260)}…` : snippet;
+    const existing = questionInput.value.trim();
+    const quotePrompt = `关于这段推导：\n> ${clipped}\n\n请进一步解释这一步的依据，或说明隐含条件。`;
+    questionInput.value = existing ? `${existing}\n\n${quotePrompt}` : quotePrompt;
+    questionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    questionInput.focus();
+    questionInput.setSelectionRange(questionInput.value.length, questionInput.value.length);
+  });
+
+  quoteBar.querySelector('[data-quote-copy]')?.addEventListener('click', async () => {
+    const snippet = activeQuoteText;
+    hideQuoteBar();
+    if (!snippet) return;
+    try {
+      await navigator.clipboard.writeText(snippet);
+      window.showMessage?.('已复制选中片段。');
+    } catch (_) {}
+  });
+
+  /* ------------------------------------------------------------------
+     15. Automatic Local Draft Persistence (Chat / Proof / Practice)
+     ------------------------------------------------------------------ */
+  const DRAFT_PREFIX = 'math-agent-draft:';
+  const readDraft = (key) => { try { return localStorage.getItem(DRAFT_PREFIX + key) || ''; } catch (_) { return ''; } };
+  const writeDraft = (key, val) => {
+    try {
+      const text = String(val || '');
+      if (text.trim()) localStorage.setItem(DRAFT_PREFIX + key, text);
+      else localStorage.removeItem(DRAFT_PREFIX + key);
+    } catch (_) {}
+  };
+  const chatDraftKey = () => `chat:${localStorage.getItem('math-agent-conversation-id') || 'new'}`;
+  const practiceDraftKey = () => `practice:${getEl('practiceProblem')?.value || 'default'}`;
+
+  let chatDraftTimer = 0;
+  function restoreChatDraft() {
+    if (!questionInput || questionInput.value.trim()) return;
+    const saved = readDraft(chatDraftKey());
+    if (!saved) return;
+    questionInput.value = saved;
+    questionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const status = getEl('chatContextStatus');
+    if (status) status.textContent = '已自动恢复上次未发送草稿';
+  }
+
+  if (questionInput) {
+    questionInput.addEventListener('input', () => {
+      clearTimeout(chatDraftTimer);
+      chatDraftTimer = window.setTimeout(() => writeDraft(chatDraftKey(), questionInput.value), 200);
+    });
+    restoreChatDraft();
+  }
+
+  const proofQ = getEl('proofQuestion');
+  const proofD = getEl('proofDraft');
+  if (proofQ && !proofQ.value) proofQ.value = readDraft('proof:question');
+  if (proofD && !proofD.value) proofD.value = readDraft('proof:draft');
+  proofQ?.addEventListener('input', () => writeDraft('proof:question', proofQ.value));
+  proofD?.addEventListener('input', () => writeDraft('proof:draft', proofD.value));
+
+  const practiceAnswer = getEl('practiceAnswer');
+  const practiceProblem = getEl('practiceProblem');
+  function restorePracticeDraft() {
+    if (!practiceAnswer || practiceAnswer.value.trim()) return;
+    const saved = readDraft(practiceDraftKey());
+    if (saved) practiceAnswer.value = saved;
+  }
+  practiceAnswer?.addEventListener('input', () => writeDraft(practiceDraftKey(), practiceAnswer.value));
+  practiceProblem?.addEventListener('change', () => window.setTimeout(restorePracticeDraft, 40));
+
+  window.MathDrafts = {
+    restoreChat: restoreChatDraft,
+    clearChat: () => writeDraft(chatDraftKey(), ''),
+    clearPractice: () => writeDraft(practiceDraftKey(), ''),
+  };
 
   window.MathStudioUI = { applyTheme, syncBrandLogos, getBrandLogoSrc, syncModeThumb, syncResourceThumb, openPalette, openShortcuts };
 })();

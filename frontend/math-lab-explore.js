@@ -74,17 +74,17 @@
     }
     const radius=Math.max(5,Math.abs(solution?.[0]||0)*1.4,Math.abs(solution?.[1]||0)*2),scale=250/radius,X=x=>320+x*scale,Y=y=>205-y*scale;
     let out='<title>方程组的直线与公共交点</title><defs><clipPath id="systemPlotClip"><rect x="65" y="50" width="510" height="310"/></clipPath></defs>';
-    for(let i=-2;i<=2;i++){const v=radius*i/2;out+=`<path d="M${X(v)} 55V355" stroke="#deebf4"/><text x="${X(v)}" y="380" text-anchor="middle" font-size="11">${fmt(v)}</text>`;}
-    out+='<path d="M70 205H570 M320 55V355" stroke="#a0b8ca"/><text x="578" y="210">x₁</text><text x="327" y="48">x₂</text><g clip-path="url(#systemPlotClip)">';
+    for(let i=-2;i<=2;i++){const v=radius*i/2;out+=`<path d="M${X(v)} 55V355" stroke="var(--lab-grid)"/><text x="${X(v)}" y="380" text-anchor="middle" font-size="11">${fmt(v)}</text>`;}
+    out+='<path d="M70 205H570 M320 55V355" stroke="var(--lab-axis)"/><text x="578" y="210">x₁</text><text x="327" y="48">x₂</text><g clip-path="url(#systemPlotClip)">';
     d.A.forEach(([a,b],i)=>{
       const color=colors[i%colors.length];if(a===0&&b===0)return;
       const p=b!==0?[-radius,(d.b[i]+a*radius)/b]:[d.b[i]/a,-radius],q=b!==0?[radius,(d.b[i]-a*radius)/b]:[d.b[i]/a,radius];
       out+=`<path d="M${X(p[0])} ${Y(p[1])}L${X(q[0])} ${Y(q[1])}" stroke="${color}" stroke-width="2.6"/>`;
     });
-    if(solution){const [x,y]=solution;out+=`<circle cx="${X(x)}" cy="${Y(y)}" r="5" fill="#285e89" stroke="white" stroke-width="2"/>`;}
+    if(solution){const [x,y]=solution;out+=`<circle cx="${X(x)}" cy="${Y(y)}" r="5" fill="var(--lab-point-ink)" stroke="var(--lab-halo)" stroke-width="2"/>`;}
     out+='</g>';
-    if(solution){const [x,y]=solution;out+=`<text x="${Math.min(410,Math.max(80,X(x)+12))}" y="${Math.max(70,Y(y)-14)}" font-size="13" fill="#285e89" stroke="#f6faff" stroke-width="4" paint-order="stroke">公共交点 (${fmt(x)}, ${fmt(y)})</text>`;}
-    out+=`<text x="70" y="415" font-size="12" fill="#6b869e">${d.status==='无解'?'这些方程没有公共交点':d.status==='无穷多解'?'约束重合或不足：存在无穷多个公共解':'交点同时满足每个方程'}</text>`;
+    if(solution){const [x,y]=solution;out+=`<text x="${Math.min(410,Math.max(80,X(x)+12))}" y="${Math.max(70,Y(y)-14)}" font-size="13" fill="var(--lab-point-ink)" stroke="var(--lab-halo)" stroke-width="4" paint-order="stroke">公共交点 (${fmt(x)}, ${fmt(y)})</text>`;}
+    out+=`<text x="70" y="415" font-size="12" fill="var(--lab-ink-muted)">${d.status==='无解'?'这些方程没有公共交点':d.status==='无穷多解'?'约束重合或不足：存在无穷多个公共解':'交点同时满足每个方程'}</text>`;
     $('labSystemEquations').innerHTML='<div class="system-equation-heading"><strong>正在求解的方程组</strong><span>与图中颜色一一对应</span></div>'+labels.map((label,i)=>`<div class="system-readable-equation"><i style="background:${colors[i%colors.length]}"></i><span>${esc(label)}</span></div>`).join('');
     return out;
   }
@@ -98,8 +98,8 @@
     const dx=xmax-xmin||1,dy=ymax-ymin||1,plotLeft=fixedExtent?167.5:60,plotRight=fixedExtent?472.5:580;
     const X=x=>(fixedExtent?167.5:60)+(x-xmin)/dx*(fixedExtent?305:520),Y=y=>360-(y-ymin)/dy*305;
     let out='<defs><clipPath id="exploreChartClip"><rect x="55" y="45" width="530" height="320"/></clipPath></defs>';
-    for(let i=0;i<=5;i++)out+=`<path d="M${plotLeft} ${55+i*61}H${plotRight}" stroke="#dce8f2"/><text x="52" y="${59+i*61}" text-anchor="end" font-size="10">${fmt(ymax-dy*i/5)}</text>`;
-    out+=`<path d="M${plotLeft} ${Y(0)}H${plotRight}" stroke="#8daac2"/><text x="${plotLeft}" y="385">${fmt(xmin)}</text><text x="${plotRight}" y="385" text-anchor="end">${fmt(xmax)}</text><text x="580" y="400" text-anchor="end">${esc(xLabel)}</text><g clip-path="url(#exploreChartClip)">`;
+    for(let i=0;i<=5;i++)out+=`<path d="M${plotLeft} ${55+i*61}H${plotRight}" stroke="var(--lab-grid)"/><text x="52" y="${59+i*61}" text-anchor="end" font-size="10">${fmt(ymax-dy*i/5)}</text>`;
+    out+=`<path d="M${plotLeft} ${Y(0)}H${plotRight}" stroke="var(--lab-axis)"/><text x="${plotLeft}" y="385">${fmt(xmin)}</text><text x="${plotRight}" y="385" text-anchor="end">${fmt(xmax)}</text><text x="580" y="400" text-anchor="end">${esc(xLabel)}</text><g clip-path="url(#exploreChartClip)">`;
     if(band&&curves[1]){
       let segment=[];const flushBand=()=>{if(segment.length>1)out+=`<polygon points="${[...segment.map(([x,y])=>`${X(x)},${Y(y+band)}`),...segment.slice().reverse().map(([x,y])=>`${X(x)},${Y(y-band)}`)].join(' ')}" fill="#5fa78d22"/>`;segment=[];};
       curves[1].points.forEach(p=>{if(p.every(Number.isFinite))segment.push(p);else flushBand();});flushBand();

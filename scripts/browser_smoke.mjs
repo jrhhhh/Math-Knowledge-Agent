@@ -24,6 +24,11 @@ try {
   if (await page.locator('#conversationList .conversation-item').filter({ hasText: '0 条消息' }).count()) {
     throw new Error('empty conversations should not appear in history');
   }
+  // Verify Liquid Glass modal replaces native prompt on conversation rename
+  await page.locator('#renameConversation').click();
+  await page.waitForSelector('#mathGlassModal[open]');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#mathGlassModal')?.open);
   // Verify SymPy controlled symbolic agent workflow & presets
   await page.locator('details.composer-tools summary').click();
   await page.locator('[data-sympy-preset*="矩阵"]').click();
@@ -66,6 +71,7 @@ try {
   if (!(await page.locator('#conceptSearchResults [data-concept-id]').count())) throw new Error('persisted concept search returned no result');
   await page.locator('#conceptSearchResults [data-concept-id]').first().click();
   await page.waitForFunction(() => document.querySelector('#graphStatus')?.textContent.includes('已加载'));
+  if (!(await page.locator('#conceptSearchReset').isVisible())) throw new Error('graph reset-to-full-atlas button did not appear after concept search');
   await page.evaluate(concept => renderGraph({
     nodes: [{ id: concept.id, name: concept.name, type: concept.type, field: concept.field, description: concept.description }],
     edges: [],

@@ -45,10 +45,15 @@
 
 ## 界面实拍预览
 
-| 数学对话与 SymPy 锁定分步推导 | 宇宙级知识图谱与停靠检查器 | 数学分析 3D 参数实验室 |
-| :---: | :---: | :---: |
-| ![数学对话与 SymPy 锁定分步推导](docs/screenshots/study-sympy.png) | ![知识图谱与停靠检查器](docs/screenshots/graph-inspector.png) | ![数学分析三维参数实验](docs/screenshots/math-lab-3d.png) |
-| *SymPy 0.1s 精确验算 + 一键展开分步推导 + 5 栏记忆锚点 + Markdown 导出* | *分层星系钻取 + 右侧 4 Tab 检查器（概览 / 出处 / 路径 / 关系编辑）* | *SymPy 符号解析 + 可旋转三维曲面与实时偏导/定义域校验* |
+| 数学对话与 SymPy 锁定分步推导（浅色冰川） | 宇宙级知识图谱与停靠检查器 |
+| :---: | :---: |
+| ![数学对话与 SymPy 锁定分步推导](docs/screenshots/study-sympy.png) | ![知识图谱与停靠检查器](docs/screenshots/graph-inspector.png) |
+| *SymPy 0.01s 精确验算 + 划词引用追问 + 5 栏记忆锚点 + Markdown 导出* | *分层星系钻取 + 一键返回全图 + 右侧 4 Tab 检查器（概览 / 出处 / 路径 / 关系编辑）* |
+
+| 数学分析 3D 参数实验室（浅色冰川） | 深海蓝玻深色主题（双主题自适应图标与 SVG） |
+| :---: | :---: |
+| ![数学分析三维参数实验](docs/screenshots/math-lab-3d.png) | ![深海蓝玻深色主题数学实验室](docs/screenshots/dark-studio.png) |
+| *SymPy 符号解析 + 可旋转三维曲面与实时偏导/定义域校验* | *深海蓝玻双主题自适应 Logo + 语义化 SVG 坐标轴/网格配色* |
 
 ---
 
@@ -72,7 +77,7 @@
 | **后端与数据架构** | `Python 3.12`、`FastAPI`、`SQLAlchemy 2.0`、`Pydantic v2`、`SQLite`、`Uvicorn`、`SSE (StreamingResponse)` | 25 个高内聚模块化 REST + SSE 路由（`ai.py` 已按问答/图谱/工具/运维/检索解耦）；`schema_versions` 无损增量迁移（v13）；统一 `utcnow_naive()` 零弃用警告；`X-Admin-Key` 鉴权 |
 | **AI Agent 与大模型工程** | `OpenAI Python SDK`、`DeepSeek API`（主备双模型容灾）、`RAG 检索增强`、受控白名单 Agent 规划器、`Prompt Engineering`、`Circuit Breaker`、持久化重试队列 | **SymPy 锁定结论 + DeepSeek 分步推导**双模式协同；本地别名/CJK bi-gram 粗排（1,060 概念库本地命中 `<16ms`）+ 版本化语义缓存；5 栏结构化记忆与上下文钉选；LaTeX 安全分段输出与 JSON 修复重试 |
 | **符号计算与文档解析** | `SymPy 1.14`、`NumPy`、`pypdf`、AST 白名单受控符号引擎、可回滚 OCR 数学符号清洗器、`Lean` 模板、`multiprocessing`、`SHA-256` | 受控 SymPy 引擎覆盖极限（左右核验）、高阶求导、积分（求导反验）、泰勒展开、矩阵特征值（逆/迹/行列式自检）、线性方程组与 ODE（`checkodesol` 回代核验）；教材 PDF 区间批量审核与一键 OCR 清洗 |
-| **前端交互与数据可视化** | `JavaScript (ES6+ Modules)`、`HTML5`、`CSS3`（Custom Properties / Grid / Flexbox）、统一 `Markdown + LaTeX + GFM 表格` 渲染器、`SVG` 星系图谱、`PDF.js`、`MathJax 3` | 零构建模块化桌面工作台（核心 `app.js` 解耦为 `chat-context.js` / `graph-inspector.js` / `management-panels.js` / `markdown-math.js`）；`Blue Liquid Glass` 双主题系统；管理面板懒加载与页面可见性门控轮询 |
+| **前端交互与数据可视化** | `JavaScript (ES6+ Modules)`、`HTML5`、`CSS3`（Custom Properties / Grid / Flexbox）、统一 `Markdown + LaTeX + GFM 表格` 渲染器、`SVG` 星系图谱、`PDF.js`、`MathJax 3` | 零构建模块化桌面工作台（JS 拆分为 `app.js` / `chat-context.js` / `graph-inspector.js` / `management-panels.js` / `markdown-math.js`；CSS 拆分为 5 个独立工作区样式模块）；`Blue Liquid Glass` 双主题与自适应 Logo、统一毛玻璃 `<dialog>`、串行 MathJax 队列 + 点击公式复制 LaTeX、草稿本地防丢暂存 |
 | **自动化测试与 AI 评测** | `Python unittest`（255+ 零警告单元测试）、`Node.js Test Runner (node:test)`、`Playwright (Headless Chromium)`、`Bash Smoke Test` | `-W error::DeprecationWarning:app` 严格零警告门禁；隔离测试库（`MATH_AGENT_DB_PATH`）全量契约与回归测试；Playwright E2E 冒烟覆盖 MathJax、图谱 4 Tab、SymPy 与 OCR；54 题人工审核基准评测集 |
 | **DevOps、容器化与可观测性** | `Git`、`GitHub Actions CI/CD`、`Docker`、`Docker Compose`、`Prometheus`、`PromQL / promtool`、`Grafana Dashboard`、`Bash` 运维脚本、`Rotating Logging` | 每次 push/PR 自动执行编译、单测、备份/恢复演练、告警规则校验与 Playwright 冒烟；容器化监控栈抓取 `/ai/metrics`；在线热备、`PRAGMA integrity_check` 与两阶段完整性修复 |
 
