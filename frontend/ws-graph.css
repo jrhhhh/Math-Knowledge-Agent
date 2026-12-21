@@ -177,12 +177,25 @@
 #graphCanvas.atlas-panning,
 #orbitStage .orbit-dragging { cursor: grabbing !important; }
 
+canvas.cosmos-sky-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  display: block;
+}
+
 #graphCanvas > svg {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100%;
   min-width: 0;
   max-width: 100%;
   height: clamp(500px, calc(100dvh - 220px), 780px);
+  background: transparent;
 }
 
 #graphCanvas > svg.atlas-dive-in {
@@ -249,8 +262,10 @@
 
 #graphCanvas svg.has-focus .fast-graph-labels text.is-dim { opacity: 0.14; }
 #graphCanvas .atlas-edge-hit { cursor: pointer; }
-#graphCanvas .fast-graph-node.is-selected .node-core { stroke: #FFFFFF; stroke-width: 2.2; }
-#graphCanvas[data-atlas-tone="light"] .fast-graph-node.is-selected .node-core { stroke: #102442; stroke-width: 2.2; }
+#graphCanvas .fast-graph-node.is-selected .node-core { stroke: #FFFFFF; stroke-width: 1.8; }
+#graphCanvas[data-atlas-tone="light"] .fast-graph-node.is-selected .node-core { stroke: #102442; stroke-width: 1.8; }
+#graphCanvas .atlas-edge-glow { pointer-events: none; }
+#graphCanvas[data-atlas-tone="light"] .atlas-edge-glow { opacity: 0.08; }
 
 /* Top Floating Glass Navigation & Layout Switcher */
 .galaxy-navigation {

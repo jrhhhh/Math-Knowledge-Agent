@@ -393,6 +393,7 @@
       edgeEl.classList.toggle('is-focus', isDirect);
     });
 
+    window.MathCosmosFX?.setLeafFocus(activeId || null, hasFocus ? hop1 : null);
     drawLabels();
   }
 
@@ -502,12 +503,22 @@
         viewBox: '0 0 10 10',
         refX: '8.5',
         refY: '5',
-        markerWidth: '6.5',
-        markerHeight: '6.5',
+        markerWidth: '6',
+        markerHeight: '6',
         orient: 'auto',
       });
-      marker.append(el('path', { d: 'M1 1.5L9 5L1 8.5L2.8 5Z', fill }));
+      marker.append(el('path', { d: 'M1 1.8L8.8 5L1 8.2L3 5Z', fill }));
       defs.append(marker);
+    }
+    // Radiant white-hot star core gradients for each concept type
+    for (const [type, color] of Object.entries(lastColors)) {
+      const grad = el('radialGradient', { id: `atlas-star-${type}`, cx: '38%', cy: '36%', r: '64%' });
+      grad.append(
+        el('stop', { offset: '0%', 'stop-color': '#FFFFFF', 'stop-opacity': 1 }),
+        el('stop', { offset: '38%', 'stop-color': color, 'stop-opacity': 0.98 }),
+        el('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': 0.65 }),
+      );
+      defs.append(grad);
     }
   }
 
@@ -546,6 +557,8 @@
       'aria-label': `数学知识图谱，${nodes.length}个节点，${edges.length}条关系；可拖拽平移、滚轮缩放、点击节点查看详情`,
       class: 'fast-graph',
     });
+    svg.dataset.baseW = String(base.width);
+    svg.dataset.baseH = String(base.height);
 
     const defs = el('defs');
     addArrowMarkers(defs);
@@ -613,13 +626,23 @@
         d,
         fill: 'none',
         stroke: style.stroke,
-        'stroke-width': style.width,
-        'stroke-opacity': 0.72,
+        'stroke-width': style.width * 0.85,
+        'stroke-opacity': 0.8,
         'marker-end': `url(#${style.marker})`,
         'vector-effect': 'non-scaling-stroke',
       };
       if (style.dash) pathAttrs['stroke-dasharray'] = style.dash;
       g.append(
+        el('path', {
+          d,
+          fill: 'none',
+          stroke: style.stroke,
+          'stroke-width': style.width * 3.1,
+          'stroke-opacity': 0.16,
+          'stroke-linecap': 'round',
+          'vector-effect': 'non-scaling-stroke',
+          class: 'atlas-edge-glow',
+        }),
         el('path', pathAttrs),
         el('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 13, class: 'atlas-edge-hit' }),
       );
@@ -629,12 +652,17 @@
 
     const nodeGroup = el('g', { class: 'fast-graph-nodes' });
     const fragment = document.createDocumentFragment();
+    const fxStars = [];
     nodes.forEach((node) => {
       const sid = String(node.id);
       const p = points.get(sid);
       const r = radii.get(sid) || 9;
-      const fill = lastColors[node.type] || lastColors.concept;
+      const nodeType = lastColors[node.type] ? node.type : 'concept';
+      const fill = lastColors[nodeType] || lastColors.concept;
+      const deg = (adjacent.get(sid) || []).length;
       const progress = progressMap.get(sid);
+      fxStars.push({ id: sid, x: p.x, y: p.y, r, color: fill, isHub: deg >= 3 || nodes.length <= 3 });
+
       const g = el('g', {
         'data-graph-node-id': node.id,
         role: 'button',
@@ -645,33 +673,32 @@
       const title = el('title');
       title.textContent = `${node.name}${node.field ? ` · ${node.field}` : ''}`;
 
-      // Outer atmospheric glow halo
-      g.append(el('circle', { cx: p.x, cy: p.y, r: r + 7, fill, opacity: 0.16 }));
-
-      // Real mastery progress halo ring
+      // Tilted celestial orbital ring for verified mastery / learning progress
       if (progress?.status === 'completed') {
-        g.append(el('circle', {
-          cx: p.x, cy: p.y, r: r + 4.5,
-          fill: 'none', stroke: '#22C55E', 'stroke-width': 2.2, opacity: 0.92,
+        g.append(el('ellipse', {
+          cx: p.x, cy: p.y, rx: r + 8.5, ry: r * 0.48 + 3.2,
+          transform: `rotate(-24 ${p.x} ${p.y})`,
+          fill: 'none', stroke: '#34D399', 'stroke-width': 1.7, opacity: 0.9,
         }));
       } else if (progress?.status === 'learning') {
-        g.append(el('circle', {
-          cx: p.x, cy: p.y, r: r + 4.5,
-          fill: 'none', stroke: '#F59E0B', 'stroke-width': 2, 'stroke-dasharray': '4 2.5', opacity: 0.9,
+        g.append(el('ellipse', {
+          cx: p.x, cy: p.y, rx: r + 8.5, ry: r * 0.48 + 3.2,
+          transform: `rotate(-24 ${p.x} ${p.y})`,
+          fill: 'none', stroke: '#FBBF24', 'stroke-width': 1.5, 'stroke-dasharray': '3.5 2.5', opacity: 0.88,
         }));
       }
 
-      // Precision star core + subtle glass specular glint
+      // Luminous glowing star core (white-hot nucleus fading to jewel starlight)
+      const starR = Math.max(4.8, r * 0.72);
       g.append(
+        el('circle', { cx: p.x, cy: p.y, r: starR + 5.5, fill, opacity: 0.14 }),
         el('circle', {
-          cx: p.x, cy: p.y, r,
-          fill, stroke: 'var(--atlas-node-rim)', 'stroke-width': 1.25, class: 'node-core',
+          cx: p.x, cy: p.y, r: starR,
+          fill: `url(#atlas-star-${nodeType})`,
+          stroke: 'rgba(255,255,255,0.45)', 'stroke-width': 0.8, class: 'node-core',
         }),
-        el('circle', {
-          cx: p.x - r * 0.28, cy: p.y - r * 0.28, r: Math.max(1.8, r * 0.28),
-          fill: '#FFFFFF', opacity: 0.55, 'pointer-events': 'none',
-        }),
-        el('circle', { cx: p.x, cy: p.y, r: r + 12, fill: 'transparent' }),
+        el('circle', { cx: p.x, cy: p.y, r: Math.max(2, starR * 0.36), fill: '#FFFFFF', opacity: 0.92, 'pointer-events': 'none' }),
+        el('circle', { cx: p.x, cy: p.y, r: r + 13, fill: 'transparent' }),
         title,
       );
       fragment.append(g);
@@ -679,7 +706,12 @@
     nodeGroup.append(fragment);
     svg.append(nodeGroup, el('g', { class: 'fast-graph-labels', 'pointer-events': 'none' }));
 
-    root.replaceChildren(svg);
+    // Mount SVG cleanly without destroying the backing Canvas sky layer
+    root.querySelectorAll(':scope > :not(canvas.cosmos-sky-canvas):not(.atlas-hud-island)').forEach((child) => child.remove());
+    root.appendChild(svg);
+    window.MathCosmosFX?.attach();
+    window.MathCosmosFX?.setLeaf(fxStars);
+
     observer.observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
     if (selectedId && !byId.has(selectedId)) selectedId = null;
     if (selectedId) selectNode(selectedId);

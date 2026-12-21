@@ -44,13 +44,12 @@
   };
 
   function getStoredTone() {
-    try { return localStorage.getItem(TONE_KEY) || 'auto'; } catch (_) { return 'auto'; }
+    try { return localStorage.getItem(TONE_KEY) || 'dark'; } catch (_) { return 'dark'; }
   }
 
   function resolveTone() {
     const pref = getStoredTone();
-    if (pref === 'dark' || pref === 'light') return pref;
-    return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    return pref === 'light' ? 'light' : 'dark';
   }
 
   function applyAtlasTone(tone = resolveTone()) {
@@ -64,17 +63,10 @@
     try { localStorage.setItem(TONE_KEY, next); } catch (_) {}
     applyAtlasTone(next);
     if (groups.length && current) clusterView(false);
+    window.MathCosmosFX?.syncView();
   }
 
-  // Sync automatically with global light/dark theme unless explicitly pinned
   applyAtlasTone();
-  new MutationObserver(() => {
-    if (getStoredTone() === 'auto') {
-      const prev = root.dataset.atlasTone;
-      applyAtlasTone();
-      if (prev !== root.dataset.atlasTone && groups.length && current) clusterView(false);
-    }
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   function fetchProgressOnce() {
     if (progressLoaded || progressPending) return;
@@ -97,42 +89,16 @@
   }
 
   function drawObservatoryBackdrop(svg, width = 1200, height = 680) {
+    // Ultra-subtle faint celestial meridian hint only; real Milky Way & twinkling
+    // multi-depth starfield are painted by HiDPI Canvas 2D (window.MathCosmosFX).
     const cx = width * 0.5;
     const cy = height * 0.5;
-    const bg = el('g', { 'pointer-events': 'none', class: 'galaxy-background' });
-
-    // Concentric precision astronomical rings & delicate polar ticks
-    const maxR = Math.min(width, height) * 0.46;
-    [0.34, 0.64, 0.94].forEach((ratio, idx) => {
-      bg.append(el('circle', {
-        cx, cy, r: (maxR * ratio).toFixed(1),
-        fill: 'none',
-        stroke: idx === 1 ? 'var(--atlas-grid-strong)' : 'var(--atlas-grid)',
-        'stroke-width': 1,
-        'stroke-dasharray': idx === 2 ? '3 6' : '',
-      }));
-    });
-
-    // Subtle azimuth crosshairs
-    bg.append(
-      el('line', { x1: cx - maxR * 1.06, y1: cy, x2: cx + maxR * 1.06, y2: cy, stroke: 'var(--atlas-grid)', 'stroke-width': 0.8 }),
-      el('line', { x1: cx, y1: cy - maxR * 1.02, x2: cx, y2: cy + maxR * 1.02, stroke: 'var(--atlas-grid)', 'stroke-width': 0.8 }),
-    );
-
-    // Deterministic star-chart dust (adapts instantaneously via CSS vars)
-    let dust = '';
-    let bright = '';
-    for (let i = 0; i < 240; i++) {
-      const seed = ((i + 7) * 2654435761) >>> 0;
-      const x = seed % width;
-      const y = ((seed >>> 7) * 41) % height;
-      if (i % 9 === 0) bright += `M${x} ${y}h.01`;
-      else dust += `M${x} ${y}h.01`;
-    }
-    bg.append(
-      el('path', { d: dust, stroke: 'var(--atlas-star-dim)', 'stroke-width': 1.2, 'stroke-linecap': 'round' }),
-      el('path', { d: bright, stroke: 'var(--atlas-star-bright)', 'stroke-width': 2.1, 'stroke-linecap': 'round' }),
-    );
+    const bg = el('g', { 'pointer-events': 'none', class: 'galaxy-background', opacity: 0.42 });
+    const maxR = Math.min(width, height) * 0.45;
+    bg.append(el('circle', {
+      cx, cy, r: (maxR * 0.96).toFixed(1),
+      fill: 'none', stroke: 'var(--atlas-grid)', 'stroke-width': 0.75, 'stroke-dasharray': '2 9',
+    }));
     svg.prepend(bg);
   }
 
@@ -150,6 +116,7 @@
 
   function hideHoverCard() {
     if (hoverCard) hoverCard.hidden = true;
+    window.MathCosmosFX?.setMacroFocus(null, null);
     const svg = root.querySelector('svg.galaxy-overview');
     if (svg) {
       svg.classList.remove('has-cluster-focus');
@@ -267,6 +234,8 @@
       'aria-label': `${current.name}，${groups.length}个星系分组，共${current.nodes.length}个知识点。点击星系进入探索。`,
       class: 'galaxy-overview',
     });
+    svg.dataset.baseW = String(width);
+    svg.dataset.baseH = String(height);
     const defs = el('defs');
     svg.append(defs);
     drawObservatoryBackdrop(svg, width, height);
@@ -276,27 +245,26 @@
     const maxCount = Math.max(1, ...counts);
     const minCount = Math.min(...counts);
     const radiiList = groups.map((g) => {
-      if (groups.length === 1) return 108;
+      if (groups.length === 1) return 118;
       const t = maxCount === minCount ? 0.5 : (Math.sqrt(g.nodes.length) - Math.sqrt(minCount)) / Math.max(0.001, Math.sqrt(maxCount) - Math.sqrt(minCount));
-      return Math.round((many ? 48 : 54) + t * (many ? 28 : 44));
+      return Math.round((many ? 54 : 62) + t * (many ? 32 : 52));
     });
 
-    // Position clusters gracefully: dominant cluster anchors center-ish if <= 8 and clearly largest, else clean orbital ring
+    // Organic cosmic placement (avoid rigid mechanical symmetry; dominant galaxy anchors core)
+    const hasHub = !many && groups.length >= 4 && counts[0] >= counts[1] * 1.45;
     const positions = groups.map((_, i) => {
       if (many) {
         return { x: 175 + (i % 4) * 283, y: 145 + Math.floor(i / 4) * 205 };
       }
-      if (groups.length === 1) return { x: 600, y: 345 };
-      if (groups.length >= 4 && i === 0 && counts[0] >= counts[1] * 1.45) {
-        return { x: 600, y: 342 };
-      }
-      const hasHub = groups.length >= 4 && counts[0] >= counts[1] * 1.45;
+      if (groups.length === 1) return { x: 600, y: 340 };
+      if (hasHub && i === 0) return { x: 590, y: 332 };
       const ringCount = hasHub ? groups.length - 1 : groups.length;
       const ringIndex = hasHub ? i - 1 : i;
-      const angle = -Math.PI / 2 + ringIndex * ((2 * Math.PI) / ringCount) + (ringCount % 2 === 0 ? Math.PI / ringCount : 0);
+      const baseAngle = -Math.PI / 2 + ringIndex * ((2 * Math.PI) / ringCount) + 0.24;
+      const radialWobble = 0.92 + ((i * 17) % 5) * 0.045;
       return {
-        x: 600 + Math.cos(angle) * (hasHub ? 410 : 395),
-        y: 348 + Math.sin(angle) * (hasHub ? 202 : 196),
+        x: 600 + Math.cos(baseAngle) * (hasHub ? 408 : 385) * radialWobble,
+        y: 340 + Math.sin(baseAngle) * (hasHub ? 204 : 196) * radialWobble,
       };
     });
 
@@ -315,6 +283,7 @@
       clusterBridges.set(key, (clusterBridges.get(key) || 0) + 1);
     }
 
+    // Gossamer curved starlight filament streams connecting galactic cores
     const bridgeLayer = el('g', { class: 'galaxy-bridges', 'pointer-events': 'none' });
     clusterBridges.forEach((count, key) => {
       const [a, b] = key.split(':').map(Number);
@@ -322,51 +291,41 @@
       clusterLinks.get(b).push({ other: a, count });
       const p = positions[a];
       const q = positions[b];
-      const cx = (p.x + q.x) / 2 + (600 - (p.x + q.x) / 2) * 0.28;
-      const cy = (p.y + q.y) / 2 + (345 - (p.y + q.y) / 2) * 0.28;
-      const bridge = el('path', {
-        d: `M${p.x.toFixed(1)} ${p.y.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${q.x.toFixed(1)} ${q.y.toFixed(1)}`,
-        fill: 'none',
-        stroke: isLight ? '#2B78F0' : '#7AB8FF',
-        'stroke-opacity': Math.min(0.45, 0.14 + Math.log2(count + 1) * 0.05),
-        'stroke-width': Math.min(3.2, 0.9 + Math.log2(count + 1) * 0.42),
-        class: 'galaxy-bridge',
-        'data-bridge-a': a,
-        'data-bridge-b': b,
-      });
+      const cx = (p.x + q.x) / 2 + (600 - (p.x + q.x) / 2) * 0.26;
+      const cy = (p.y + q.y) / 2 + (340 - (p.y + q.y) / 2) * 0.26;
+      const pathD = `M${p.x.toFixed(1)} ${p.y.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${q.x.toFixed(1)} ${q.y.toFixed(1)}`;
+      const bg = el('g', { class: 'galaxy-bridge', 'data-bridge-a': a, 'data-bridge-b': b });
+      const stroke = isLight ? '#2B78F0' : '#7BC4FF';
+      bg.append(
+        el('path', {
+          d: pathD, fill: 'none', stroke,
+          'stroke-opacity': isLight ? 0.08 : 0.14,
+          'stroke-width': Math.min(7, 2.5 + Math.log2(count + 1) * 1.1),
+          'stroke-linecap': 'round',
+        }),
+        el('path', {
+          d: pathD, fill: 'none', stroke,
+          'stroke-opacity': Math.min(0.46, 0.16 + Math.log2(count + 1) * 0.06),
+          'stroke-width': Math.min(2, 0.75 + Math.log2(count + 1) * 0.28),
+          'stroke-dasharray': count < 3 ? '3 5' : '',
+        }),
+      );
       const title = el('title');
       title.textContent = `${groups[a].name} ↔ ${groups[b].name}：${count} 条跨分组关系`;
-      bridge.append(title);
-      bridgeLayer.append(bridge);
+      bg.append(title);
+      bridgeLayer.append(bg);
     });
     svg.append(bridgeLayer);
 
-    // Subtle center observatory compass title when center is open
-    const hasCenterHub = !many && groups.length >= 4 && counts[0] >= counts[1] * 1.45;
-    if (!many && !hasCenterHub && groups.length > 1) {
-      const centerText = el('text', {
-        x: 600, y: 348, 'text-anchor': 'middle',
-        fill: 'var(--atlas-ink-sub)', 'font-size': 11, 'letter-spacing': 5, opacity: 0.65,
-      });
-      centerText.textContent = path.length ? 'CONSTELLATIONS' : 'MATHEMATICS ATLAS';
-      svg.append(centerText);
-    }
-
     const globalDeg = computeDegreeMap(original.nodes, original.edges);
+    const fxClusters = [];
 
     groups.forEach((group, i) => {
       const p = positions[i];
       const R = radiiList[i];
       const color = shades[i % shades.length];
       const stats = clusterStats(group);
-      const gradId = `atlas-aura-${i}`;
-      const grad = el('radialGradient', { id: gradId });
-      grad.append(
-        el('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': isLight ? 0.24 : 0.34 }),
-        el('stop', { offset: '58%', 'stop-color': color, 'stop-opacity': isLight ? 0.09 : 0.12 }),
-        el('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': 0 }),
-      );
-      defs.append(grad);
+      fxClusters.push({ x: p.x, y: p.y, r: R, count: group.nodes.length, color });
 
       const g = el('g', {
         'data-galaxy-group': i,
@@ -376,48 +335,23 @@
         class: 'galaxy-cluster',
       });
 
-      // Soft volumetric halo + precision orbital ring
-      g.append(
-        el('circle', { cx: p.x, cy: p.y, r: R * 1.32, fill: `url(#${gradId})` }),
-        el('circle', {
-          cx: p.x, cy: p.y, r: R,
-          fill: isLight ? 'rgba(255,255,255,0.52)' : 'rgba(10,22,45,0.44)',
-          stroke: color,
-          'stroke-opacity': isLight ? 0.45 : 0.52,
-          'stroke-width': 1.4,
-        }),
-        el('circle', {
-          cx: p.x, cy: p.y, r: R * 0.72,
-          fill: 'none', stroke: color, 'stroke-opacity': 0.18, 'stroke-width': 0.8, 'stroke-dasharray': '2 4',
-        }),
-      );
-
-      // Real SVG mastery progress arc around outer orbital ring
-      if (stats.ratio > 0) {
-        const arcR = R + 4.5;
-        const circum = 2 * Math.PI * arcR;
-        g.append(el('circle', {
-          cx: p.x, cy: p.y, r: arcR,
-          fill: 'none',
-          stroke: '#22C55E',
-          'stroke-width': 2.6,
-          'stroke-linecap': 'round',
-          'stroke-dasharray': `${(circum * stats.ratio).toFixed(1)} ${circum.toFixed(1)}`,
-          transform: `rotate(-90 ${p.x} ${p.y})`,
-        }));
-      }
-
-      // Real mini-constellation preview from top hub concepts inside this galaxy
+      // Subtle embedded constellation hints for top hub stars (no rigid petri-dish border!)
       const topNodes = [...group.nodes]
         .sort((a, b) => (globalDeg.get(String(b.id)) || 0) - (globalDeg.get(String(a.id)) || 0))
-        .slice(0, 14);
+        .slice(0, 8);
+      const tiltRad = ((i % 2 === 0 ? -1 : 1) * (16 + (i * 13) % 22)) * (Math.PI / 180);
+      const squash = 0.58 + (i % 3) * 0.08;
+      const cosT = Math.cos(tiltRad);
+      const sinT = Math.sin(tiltRad);
       const miniPos = new Map();
       topNodes.forEach((n, idx) => {
-        const frac = idx === 0 ? 0.12 : 0.24 + Math.sqrt(idx / Math.max(1, topNodes.length)) * 0.54;
-        const angle = idx * 2.39996 + i * 0.9;
+        const frac = idx === 0 ? 0.05 : 0.24 + Math.sqrt(idx / Math.max(1, topNodes.length)) * 0.44;
+        const a = idx * 2.39996 + i * 0.9;
+        const lx = Math.cos(a) * R * frac;
+        const ly = Math.sin(a) * R * frac * squash;
         miniPos.set(String(n.id), {
-          x: p.x + Math.cos(angle) * R * frac,
-          y: p.y + Math.sin(angle) * R * frac,
+          x: p.x + lx * cosT - ly * sinT,
+          y: p.y + lx * sinT + ly * cosT,
         });
       });
 
@@ -432,46 +366,53 @@
       if (miniEdgesPath) {
         g.append(el('path', {
           d: miniEdgesPath,
-          fill: 'none', stroke: color, 'stroke-opacity': isLight ? 0.38 : 0.42, 'stroke-width': 0.9,
+          fill: 'none', stroke: isLight ? color : '#D8EEFF', 'stroke-opacity': isLight ? 0.28 : 0.26, 'stroke-width': 0.85,
         }));
       }
 
-      topNodes.forEach((n, idx) => {
-        const mp = miniPos.get(String(n.id));
-        const isMain = idx < 3;
-        g.append(el('circle', {
-          cx: mp.x.toFixed(1),
-          cy: mp.y.toFixed(1),
-          r: isMain ? 3.2 : 1.9,
-          fill: isMain ? (isLight ? color : '#F0F7FF') : color,
-          opacity: isMain ? 0.95 : 0.72,
+      // Subtle luminous emerald mastery arc tucked gently beneath mastered clusters
+      if (stats.ratio > 0) {
+        const arcR = R * 0.92;
+        const circum = 2 * Math.PI * arcR;
+        g.append(el('ellipse', {
+          cx: p.x, cy: p.y, rx: arcR, ry: arcR * squash,
+          transform: `rotate(${(tiltRad * 180 / Math.PI).toFixed(1)} ${p.x} ${p.y})`,
+          fill: 'none', stroke: '#34D399', 'stroke-width': 1.8, 'stroke-linecap': 'round',
+          'stroke-dasharray': `${(circum * Math.max(0.08, stats.ratio)).toFixed(1)} ${circum.toFixed(1)}`,
+          opacity: 0.78,
         }));
-      });
+      }
 
-      // Clean typography pill below the ring
-      const titleY = p.y + R + 22;
+      // Clean floating astronomical typography directly beneath the spiral nebula
+      const titleY = p.y + R * squash + 26;
       const nameText = el('text', {
         x: p.x, y: titleY, 'text-anchor': 'middle',
-        fill: 'var(--atlas-ink)', 'font-size': many ? 15 : 16.5, 'font-weight': 700,
-        'paint-order': 'stroke', stroke: 'var(--atlas-label-halo)', 'stroke-width': 4,
+        fill: 'var(--atlas-ink)', 'font-size': many ? 14.5 : (i === 0 && hasHub ? 17.5 : 15.5), 'font-weight': 700,
+        'letter-spacing': '0.02em',
+        'paint-order': 'stroke', stroke: 'var(--atlas-label-halo)', 'stroke-width': 4.5,
       });
       nameText.textContent = group.name;
       const countText = el('text', {
         x: p.x, y: titleY + 18, 'text-anchor': 'middle',
-        fill: 'var(--atlas-ink-sub)', 'font-size': 12, 'font-weight': 500,
+        fill: 'var(--atlas-ink-sub)', 'font-size': 11.5, 'font-weight': 500,
+        'paint-order': 'stroke', stroke: 'var(--atlas-label-halo)', 'stroke-width': 3.5,
       });
-      countText.textContent = `${group.nodes.length} 个知识点${stats.completed ? ` · ${Math.round(stats.ratio * 100)}% 掌握` : ''}`;
+      countText.textContent = `${group.nodes.length} 颗知识星${stats.completed ? ` · ${Math.round(stats.ratio * 100)}% 已掌握` : ''}`;
 
       g.append(
         nameText,
         countText,
-        el('circle', { cx: p.x, cy: p.y + 8, r: R + 32, fill: 'transparent', class: 'cluster-hit' }),
+        el('circle', { cx: p.x, cy: p.y + 6, r: R + 22, fill: 'transparent', class: 'cluster-hit' }),
       );
       svg.append(g);
     });
 
     applyDiveClass(svg, animate);
-    root.replaceChildren(svg);
+    // Mount SVG cleanly while keeping backing Canvas sky & HUD island alive
+    root.querySelectorAll(':scope > :not(canvas.cosmos-sky-canvas):not(.atlas-hud-island)').forEach((child) => child.remove());
+    root.appendChild(svg);
+    window.MathCosmosFX?.attach();
+    window.MathCosmosFX?.setMacro(fxClusters);
     renderTopNav(false);
 
     const mobileList = document.createElement('div');
@@ -503,6 +444,7 @@
     svg.querySelectorAll('.is-active,.is-linked').forEach((n) => n.classList.remove('is-active', 'is-linked'));
     svg.querySelector(`[data-galaxy-group="${index}"]`)?.classList.add('is-active');
     const linkedIndices = new Set(links.map((l) => l.other));
+    window.MathCosmosFX?.setMacroFocus(index, linkedIndices);
     linkedIndices.forEach((other) => {
       svg.querySelector(`[data-galaxy-group="${other}"]`)?.classList.add('is-linked');
     });
@@ -714,6 +656,7 @@
       current = null;
       original = { nodes: [], edges: [] };
       hideHoverCard();
+      window.MathCosmosFX?.clear();
       core.clear();
     },
     get stats() {

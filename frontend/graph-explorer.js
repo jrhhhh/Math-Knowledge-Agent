@@ -65,8 +65,8 @@
     const tone = canvas.dataset.atlasTone === 'light' ? 'light' : 'dark';
     const toneBtn = hud.querySelector('[data-hud-tone]');
     if (toneBtn) {
-      toneBtn.textContent = tone === 'light' ? '深空星窗' : '冰川星盘';
-      toneBtn.title = tone === 'light' ? '切换为深空蓝玻星窗' : '切换为浅色冰川蓝图星盘';
+      toneBtn.textContent = tone === 'light' ? '深空星空' : '冰川星盘';
+      toneBtn.title = tone === 'light' ? '切换为沉浸深空星空' : '切换为浅色冰川星盘';
     }
     const fsBtn = hud.querySelector('[data-hud-fullscreen]');
     if (fsBtn) fsBtn.textContent = dialog.open ? '退出全屏' : '全屏';
@@ -92,6 +92,7 @@
       applyFrame = 0;
       if (!svg || !view) return;
       svg.setAttribute('viewBox', `${view.x.toFixed(2)} ${view.y.toFixed(2)} ${view.w.toFixed(2)} ${view.h.toFixed(2)}`);
+      window.MathCosmosFX?.syncView();
       const pct = `${percent()}%`;
       const hudZoom = $('atlasHudZoom');
       if (hudZoom) hudZoom.textContent = pct;
@@ -284,6 +285,7 @@
       bindSvg();
       if (!canvas.contains(hud)) canvas.appendChild(hud);
       syncHudLabels();
+      window.MathCosmosFX?.syncView();
     },
     open: openFullscreen,
     close: closeFullscreen,
