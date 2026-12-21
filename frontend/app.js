@@ -19,7 +19,7 @@ window.fetch = (input, init = {}) => {
   if (match) lastAskRequestId = decodeURIComponent(match[1]);
   return trackedFetch(input, init);
 };
-const typeColor = { concept: '#55d8ff', theorem: '#ffcb68', property: '#bc8cff', method: '#77f2ad' };
+const typeColor = { concept: '#38BDF8', theorem: '#F59E0B', property: '#A78BFA', method: '#34D399' };
 
 function showMessage(text) { const hints = { timeout: '模型响应超时，请稍后重新提交。', rate_limit: '请求较频繁，请等待片刻后重试。', network: '请检查网络或后端服务是否在线。', server_error: '模型服务暂时异常，后台会继续重试。', invalid_response: '模型返回格式异常，请重新生成。' }; const inferred = text.includes('超时') ? 'timeout' : text.includes('频繁') || text.includes('限流') ? 'rate_limit' : text.includes('连接') || text.includes('网络') ? 'network' : text.includes('格式') ? 'invalid_response' : /失败|错误|异常/.test(text) ? lastAiErrorCode : ''; const hint = Object.prototype.hasOwnProperty.call(hints, inferred) ? ` ${hints[inferred]}` : ''; $('message').textContent = `${text}${hint}`; $('message').classList.remove('hidden'); }
 function clearMessage() { $('message').classList.add('hidden'); }

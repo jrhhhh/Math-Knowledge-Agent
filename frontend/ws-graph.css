@@ -15,6 +15,8 @@
   backdrop-filter: none;
   box-shadow: none;
 }
+#graph.panel::before,
+#graph.panel::after { display: none !important; }
 
 .graph-panel .panel-heading { margin-bottom: 0; flex-wrap: wrap; align-items: center; }
 
@@ -107,130 +109,408 @@
 .concept-search-results button b { font-size: 13px; font-weight: 500; }
 .concept-search-results button small { font-size: 11px; color: var(--ink-muted); }
 
-/* Edge-to-Edge Obsidian-Sapphire Atlas Canvas */
+/* Edge-to-Edge Dual-Tone Celestial Observatory Atlas Canvas */
 #graphCanvas,
 .graph-canvas {
+  --atlas-bg-a: #0E1F3F;
+  --atlas-bg-b: #081329;
+  --atlas-bg-c: #040A17;
+  --atlas-grid: rgba(142, 190, 255, 0.08);
+  --atlas-grid-strong: rgba(142, 190, 255, 0.15);
+  --atlas-star-dim: rgba(168, 198, 238, 0.34);
+  --atlas-star-bright: rgba(232, 244, 255, 0.72);
+  --atlas-ink: #E8F2FF;
+  --atlas-ink-sub: #8FA9CC;
+  --atlas-label-halo: rgba(6, 14, 30, 0.88);
+  --atlas-edge: rgba(148, 188, 240, 0.28);
+  --atlas-edge-prereq: #5AD2FF;
+  --atlas-edge-struct: #B695FF;
+  --atlas-edge-equiv: #FFCA6A;
+  --atlas-node-rim: rgba(226, 242, 255, 0.55);
+  --atlas-hud-bg: rgba(11, 22, 44, 0.76);
+  --atlas-hud-border: rgba(154, 194, 246, 0.22);
+  --atlas-hud-hover: rgba(42, 82, 146, 0.58);
+  --atlas-hud-ink: #E2EEFF;
+  --atlas-hud-muted: #92AECF;
+  --atlas-stage-bg: rgba(142, 190, 255, 0.04);
+  --atlas-stage-border: rgba(142, 190, 255, 0.14);
   position: relative;
   width: 100%;
-  min-height: clamp(460px, calc(100dvh - 235px), 740px);
+  min-height: clamp(500px, calc(100dvh - 220px), 780px);
   border: 1px solid var(--glass-rim);
   border-radius: var(--r-lg);
-  background: #060E1F !important;
+  background: radial-gradient(circle at 50% 44%, var(--atlas-bg-a) 0%, var(--atlas-bg-b) 58%, var(--atlas-bg-c) 100%) !important;
   overflow: hidden;
-  cursor: zoom-in;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   box-shadow: var(--shadow-md);
+  transition: background 280ms ease, border-color 220ms ease;
 }
+
+#graphCanvas[data-atlas-tone="light"],
+.graph-canvas[data-atlas-tone="light"] {
+  --atlas-bg-a: #FFFFFF;
+  --atlas-bg-b: #F1F7FE;
+  --atlas-bg-c: #E3EFFC;
+  --atlas-grid: rgba(34, 96, 184, 0.075);
+  --atlas-grid-strong: rgba(34, 96, 184, 0.15);
+  --atlas-star-dim: rgba(42, 108, 200, 0.18);
+  --atlas-star-bright: rgba(22, 104, 232, 0.36);
+  --atlas-ink: #102442;
+  --atlas-ink-sub: #546F92;
+  --atlas-label-halo: rgba(246, 250, 255, 0.94);
+  --atlas-edge: rgba(44, 98, 174, 0.25);
+  --atlas-edge-prereq: #1668E8;
+  --atlas-edge-struct: #7C4DFF;
+  --atlas-edge-equiv: #D47A0E;
+  --atlas-node-rim: rgba(255, 255, 255, 0.92);
+  --atlas-hud-bg: rgba(255, 255, 255, 0.84);
+  --atlas-hud-border: rgba(38, 92, 168, 0.18);
+  --atlas-hud-hover: rgba(22, 104, 232, 0.12);
+  --atlas-hud-ink: #102442;
+  --atlas-hud-muted: #526D8F;
+  --atlas-stage-bg: rgba(22, 104, 232, 0.035);
+  --atlas-stage-border: rgba(22, 104, 232, 0.14);
+}
+
+#graphCanvas.atlas-panning,
+#orbitStage .orbit-dragging { cursor: grabbing !important; }
 
 #graphCanvas > svg {
   display: block;
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  height: clamp(460px, calc(100dvh - 235px), 740px);
+  height: clamp(500px, calc(100dvh - 220px), 780px);
 }
 
-#graphCanvas .fast-graph *,
-.galaxy-overview *,
-.galaxy-leaf .galaxy-background * {
-  animation: none !important;
-  transition: none !important;
-  filter: none !important;
+#graphCanvas > svg.atlas-dive-in {
+  animation: atlasDiveIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+#graphCanvas > svg.atlas-dive-out {
+  animation: atlasDiveOut 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes atlasDiveIn {
+  from { opacity: 0.35; transform: scale(0.94); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+@keyframes atlasDiveOut {
+  from { opacity: 0.35; transform: scale(1.05); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* Interactive SVG Nodes, Clusters, Edges & Obsidian-Grade Focus Spotlight */
 #graphCanvas .fast-graph-node,
 #graphCanvas .graph-node,
-.galaxy-cluster { cursor: pointer; }
-#graphCanvas .fast-graph-labels text { fill: #CBD9EE; font-family: var(--font-sans); }
-.galaxy-cluster:hover > ellipse, .galaxy-cluster:focus-visible > ellipse { opacity: 0.78; }
-.galaxy-cluster:focus-visible > rect { stroke: #8AB4FF; stroke-width: 2; }
+.galaxy-cluster { cursor: pointer; outline: none; }
 
+#graphCanvas .fast-graph-node,
+#graphCanvas .atlas-edge,
+#graphCanvas .galaxy-cluster,
+#graphCanvas .galaxy-bridge {
+  transition: opacity 180ms ease, stroke-width 160ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#graphCanvas .galaxy-cluster { transform-box: fill-box; transform-origin: center; }
+#graphCanvas .galaxy-cluster:hover,
+#graphCanvas .galaxy-cluster:focus-visible,
+#graphCanvas .galaxy-cluster.is-active { transform: scale(1.045); }
+#graphCanvas .galaxy-cluster:focus-visible > .cluster-hit { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
+
+#graphCanvas svg.has-cluster-focus .galaxy-cluster:not(.is-active):not(.is-linked) { opacity: 0.24; }
+#graphCanvas svg.has-cluster-focus .galaxy-cluster.is-linked:not(.is-active) { opacity: 0.78; }
+#graphCanvas svg.has-cluster-focus .galaxy-bridge:not(.is-linked) { opacity: 0.06; }
+#graphCanvas svg.has-cluster-focus .galaxy-bridge.is-linked { opacity: 0.92; }
+
+#graphCanvas svg.has-focus .fast-graph-node:not(.is-focus):not(.is-hop1):not(.is-hop2) { opacity: 0.13; }
+#graphCanvas svg.has-focus .fast-graph-node.is-hop2 { opacity: 0.44; }
+#graphCanvas svg.has-focus .fast-graph-node.is-hop1,
+#graphCanvas svg.has-focus .fast-graph-node.is-focus { opacity: 1; }
+#graphCanvas svg.has-focus .atlas-edge:not(.is-focus) { opacity: 0.07; }
+#graphCanvas svg.has-focus .atlas-edge.is-focus { opacity: 0.95; }
+
+#graphCanvas .fast-graph-node.is-filtered-out,
+#graphCanvas .atlas-edge.is-filtered-out { opacity: 0.06 !important; pointer-events: none; }
+
+#graphCanvas .fast-graph-labels text {
+  fill: var(--atlas-ink);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  paint-order: stroke;
+  stroke: var(--atlas-label-halo);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  transition: opacity 160ms ease;
+}
+
+#graphCanvas svg.has-focus .fast-graph-labels text.is-dim { opacity: 0.14; }
+#graphCanvas .atlas-edge-hit { cursor: pointer; }
+#graphCanvas .fast-graph-node.is-selected .node-core { stroke: #FFFFFF; stroke-width: 2.2; }
+#graphCanvas[data-atlas-tone="light"] .fast-graph-node.is-selected .node-core { stroke: #102442; stroke-width: 2.2; }
+
+/* Top Floating Glass Navigation & Layout Switcher */
 .galaxy-navigation {
-  position: absolute; top: 0; left: 0; right: 0; z-index: 5;
+  position: absolute; top: 12px; left: 12px; right: 12px; z-index: 6;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 12px 16px;
-  background: linear-gradient(180deg, rgba(6, 14, 31, 0.92), rgba(6, 14, 31, 0.65), transparent);
-  color: #9EB4D2; font-size: 12px;
+  pointer-events: none;
 }
 
-.galaxy-crumbs, .galaxy-navigation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.galaxy-crumbs,
+.galaxy-navigation-actions {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--atlas-hud-border);
+  border-radius: var(--r-md);
+  background: var(--atlas-hud-bg);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: 0 6px 20px rgba(4, 12, 28, 0.16);
+  color: var(--atlas-hud-muted);
+  font-size: 12px;
+  pointer-events: auto;
+}
+
 .galaxy-navigation button {
-  padding: 5px 10px;
-  border: 1px solid rgba(154, 184, 226, 0.24);
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
   border-radius: var(--r-xs);
-  background: rgba(18, 34, 62, 0.85);
-  color: #DCE9FB;
-  font: 500 12px/1.2 var(--font-sans);
+  background: transparent;
+  color: var(--atlas-hud-ink);
+  font: 500 12px/1 var(--font-sans);
   cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
-.galaxy-navigation button:hover:not(:disabled) { background: rgba(34, 60, 104, 0.95); }
-.galaxy-navigation button:disabled { opacity: 0.5; cursor: default; }
+.galaxy-navigation button:hover:not(:disabled) { background: var(--atlas-hud-hover); }
+.galaxy-navigation button:disabled { opacity: 0.45; cursor: default; }
+.galaxy-navigation button.is-current { color: var(--accent); font-weight: 600; }
 
-.orbit-preview-open {
-  position: absolute; z-index: 4; bottom: 14px; right: 16px;
-  padding: 7px 12px;
-  border: 1px solid rgba(154, 184, 226, 0.28);
-  border-radius: var(--r-sm);
-  background: rgba(14, 26, 50, 0.86);
-  backdrop-filter: blur(10px);
-  color: #D2E5FF;
-  font: 500 12px/1.2 var(--font-sans);
-  cursor: zoom-in;
+.atlas-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--atlas-hud-border);
+  border-radius: var(--r-xs);
+  background: rgba(128, 160, 210, 0.10);
+}
+
+.atlas-segmented button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--atlas-hud-muted);
+}
+
+.galaxy-navigation .atlas-segmented button[aria-pressed="true"],
+.galaxy-navigation .atlas-segmented button[aria-pressed="true"]:hover {
+  background: var(--accent-gradient);
+  color: #FFFFFF;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(22, 104, 232, 0.25);
+}
+
+.galaxy-navigation [data-galaxy-ai] {
+  border-color: var(--atlas-hud-border);
+  background: rgba(128, 168, 235, 0.12);
+}
+
+/* Bottom-Left Floating Filter Pills & Subtle Caption */
+.atlas-bottom-left {
+  position: absolute; z-index: 6; left: 12px; bottom: 12px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  max-width: calc(100% - 280px);
+  pointer-events: none;
+}
+
+.atlas-filter-bar {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--atlas-hud-border);
+  border-radius: var(--r-md);
+  background: var(--atlas-hud-bg);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: 0 6px 20px rgba(4, 12, 28, 0.14);
+  pointer-events: auto;
+}
+
+.atlas-filter-bar button {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 9px;
+  border: 1px solid transparent; border-radius: var(--r-pill);
+  background: transparent; color: var(--atlas-hud-muted);
+  font: 500 11.5px/1 var(--font-sans); cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.atlas-filter-bar button i {
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+}
+
+.atlas-filter-bar button:hover { color: var(--atlas-hud-ink); background: var(--atlas-hud-hover); }
+.atlas-filter-bar button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  font-weight: 600;
+}
+.atlas-filter-sep {
+  width: 1px; height: 14px; margin: 0 2px;
+  background: var(--atlas-hud-border);
 }
 
 .galaxy-footer-note {
-  position: absolute; z-index: 4; left: 16px; bottom: 12px;
-  max-width: calc(100% - 160px);
-  color: #7D93B3; font-size: 11px; line-height: 1.45; pointer-events: none;
+  color: var(--atlas-hud-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 0 4px;
+  pointer-events: none;
+  opacity: 0.85;
 }
 
+/* Bottom-Right Floating Apple Maps / Figma Style HUD Island */
+.atlas-hud-island {
+  position: absolute; z-index: 6; right: 12px; bottom: 12px;
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--atlas-hud-border);
+  border-radius: var(--r-md);
+  background: var(--atlas-hud-bg);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: 0 8px 24px rgba(4, 12, 28, 0.18);
+}
+
+.atlas-hud-island button {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--atlas-hud-ink);
+  font: 500 12px/1 var(--font-sans);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.atlas-hud-island button:hover { background: var(--atlas-hud-hover); color: var(--accent); }
+.atlas-hud-zoom {
+  min-width: 42px;
+  text-align: center;
+  color: var(--atlas-hud-muted);
+  font: 600 11px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.atlas-hud-div {
+  width: 1px; height: 16px; margin: 0 2px;
+  background: var(--atlas-hud-border);
+}
+
+/* Hover Preview Card for Macro Clusters & Edge Relation Tooltip */
+.galaxy-hover-card {
+  position: absolute; z-index: 8;
+  width: 256px;
+  padding: 12px 14px;
+  border: 1px solid var(--atlas-hud-border);
+  border-radius: var(--r-md);
+  background: var(--atlas-hud-bg);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  color: var(--atlas-hud-ink);
+  box-shadow: 0 14px 36px rgba(4, 12, 28, 0.28);
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.galaxy-hover-card[hidden] { display: none; }
+.galaxy-hover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.galaxy-hover-head strong { font: 700 14px/1.25 var(--font-display); display: inline-flex; align-items: center; gap: 7px; }
+.galaxy-hover-head strong i { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.galaxy-hover-head span { font: 600 11px/1 var(--font-mono); color: var(--atlas-hud-muted); }
+.galaxy-hover-progress { margin: 8px 0; display: grid; gap: 4px; }
+.galaxy-hover-progress-bar { height: 4px; border-radius: 99px; background: rgba(130, 165, 220, 0.22); overflow: hidden; }
+.galaxy-hover-progress-bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #3FD4A3, #4DA3FF); }
+.galaxy-hover-progress small { font-size: 11px; color: var(--atlas-hud-muted); }
+.galaxy-hover-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.galaxy-hover-tags span {
+  padding: 3px 7px; border-radius: var(--r-pill);
+  border: 1px solid var(--atlas-hud-border);
+  background: rgba(130, 170, 235, 0.12);
+  font-size: 11px; color: var(--atlas-hud-ink);
+  max-width: 115px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.galaxy-hover-foot { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--atlas-hud-border); display: flex; justify-content: space-between; font-size: 11px; color: var(--atlas-hud-muted); }
+.galaxy-hover-foot b { color: var(--accent); font-weight: 600; }
+
+.atlas-edge-tooltip {
+  position: absolute; z-index: 9;
+  padding: 5px 10px;
+  border: 1px solid var(--atlas-hud-border);
+  border-radius: var(--r-pill);
+  background: var(--atlas-hud-bg);
+  backdrop-filter: blur(14px);
+  color: var(--atlas-hud-ink);
+  font: 500 11.5px/1.2 var(--font-sans);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(4, 12, 28, 0.24);
+}
+.atlas-edge-tooltip[hidden] { display: none; }
+.atlas-edge-tooltip em { font-style: normal; color: var(--accent); font-weight: 600; margin: 0 4px; }
+
+.orbit-preview-open { display: none; }
 .galaxy-mobile-groups { display: none; }
 
 .graph-empty {
-  display: flex; min-height: 440px; flex-direction: column; align-items: center; justify-content: center;
-  padding: 36px; text-align: center; color: #DCE9FB;
+  display: flex; min-height: 460px; flex-direction: column; align-items: center; justify-content: center;
+  padding: 36px; text-align: center; color: var(--atlas-ink);
 }
 .graph-empty > span {
   display: grid; place-items: center; width: 64px; height: 64px;
-  border: 1px solid rgba(140, 178, 226, 0.35); border-radius: 50%;
-  color: #8CB8FF; font: 30px/1 var(--font-serif);
+  border: 1px solid var(--atlas-hud-border); border-radius: 50%;
+  color: var(--accent); font: 30px/1 var(--font-serif);
 }
 .graph-empty strong { margin-top: 20px; font-size: 18px; }
-.graph-empty p { max-width: 280px; margin: 8px 0 0; color: #9BB2D0; font-size: 13px; line-height: 1.6; }
+.graph-empty p { max-width: 280px; margin: 8px 0 0; color: var(--atlas-ink-sub); font-size: 13px; line-height: 1.6; }
 
-.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 2px 4px; color: var(--ink-muted); font-size: 12px; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 2px 4px; color: var(--ink-muted); font-size: 12px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend span i, .legend span::before { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
-.legend .legend-concept::before { content: ""; background: #55d8ff; }
-.legend .legend-theorem::before { content: ""; background: #ffcb68; }
-.legend .legend-property::before { content: ""; background: #bc8cff; }
-.legend .legend-method::before { content: ""; background: #77f2ad; }
+.legend .legend-concept::before { content: ""; background: #38BDF8; }
+.legend .legend-theorem::before { content: ""; background: #F59E0B; }
+.legend .legend-property::before { content: ""; background: #A78BFA; }
+.legend .legend-method::before { content: ""; background: #34D399; }
+.legend .legend-ring-done::before { content: ""; background: transparent; border: 2px solid #22C55E; width: 9px; height: 9px; }
+.legend .legend-ring-learn::before { content: ""; background: transparent; border: 2px solid #F59E0B; width: 9px; height: 9px; }
 .legend em { margin-left: auto; font-style: normal; font-size: 11.5px; color: var(--ink-muted); }
 
 /* Fullscreen Graph Explorer */
 #graphExplorer {
-  width: calc(100vw - 28px); max-width: none; height: calc(100dvh - 28px); max-height: none;
-  padding: 18px; border: 1px solid rgba(130, 165, 210, 0.30); border-radius: var(--r-lg);
-  background: #060E1F; color: #E6F0FF; box-shadow: 0 32px 96px rgba(0, 0, 0, 0.75); overflow: hidden;
+  width: calc(100vw - 24px); max-width: none; height: calc(100dvh - 24px); max-height: none;
+  padding: 14px 16px; border: 1px solid var(--glass-rim); border-radius: var(--r-lg);
+  background: var(--bg-elevated); backdrop-filter: var(--glass-blur-strong); color: var(--ink-primary);
+  box-shadow: var(--shadow-dialog); overflow: hidden;
 }
-#graphExplorer::backdrop { background: rgba(3, 8, 18, 0.76); backdrop-filter: blur(10px); }
+#graphExplorer::backdrop { background: var(--backdrop-color); backdrop-filter: blur(10px); }
 #graphExplorer[open] { display: flex; flex-direction: column; }
-#graphExplorer header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#graphExplorer header span { font: 600 10.5px/1 var(--font-mono); letter-spacing: 0.1em; color: #7AA0CC; }
-#graphExplorer h2 { margin: 4px 0 10px; font: 700 20px/1.2 var(--font-display); }
-#graphExplorer button {
-  padding: 7px 12px; border: 1px solid rgba(130, 165, 210, 0.28); border-radius: var(--r-sm);
-  background: rgba(18, 34, 62, 0.85); color: #D2E5FF; font-size: 12.5px; cursor: pointer;
+#graphExplorer header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; }
+#graphExplorer header span { font: 600 10.5px/1 var(--font-mono); letter-spacing: 0.1em; color: var(--accent); }
+#graphExplorer h2 { margin: 3px 0 0; font: 700 18px/1.2 var(--font-display); color: var(--ink-primary); }
+#graphExplorer header button {
+  width: 34px; height: 34px; padding: 0; border: 1px solid var(--border-default); border-radius: var(--r-sm);
+  background: var(--bg-surface); color: var(--ink-primary); font-size: 15px; cursor: pointer;
 }
-#graphExplorer button:hover { background: rgba(34, 60, 104, 0.95); }
-#closeGraphExplorer { width: 36px; height: 36px; padding: 0; }
-.orbit-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 12px; }
-.orbit-toolbar output { min-width: 48px; text-align: center; color: #B4CEEE; font: 500 12.5px/1 var(--font-mono); }
-.orbit-toolbar span { margin-left: auto; color: #7C9BC0; font-size: 12px; }
+#graphExplorer header button:hover { border-color: var(--accent-border); color: var(--accent); }
+.orbit-toolbar { display: none; }
 #orbitStage { flex: 1; min-height: 0; }
-#orbitStage #graphCanvas { width: 100%; height: 100%; min-height: 0; cursor: grab; touch-action: none; }
+#orbitStage #graphCanvas { width: 100%; height: 100%; min-height: 0; border-radius: var(--r-md); }
 #orbitStage #graphCanvas > svg { width: 100%; height: 100%; user-select: none; }
-#orbitStage .orbit-dragging { cursor: grabbing !important; }
-#orbitStage .orbit-preview-open { display: none; }
 #graphExplorer.has-inspector { padding-right: 416px; }
 #graphExplorer .graph-concept-card { top: 14px; right: 14px; bottom: 14px; max-height: none; width: min(392px, calc(100vw - 28px)); }
 

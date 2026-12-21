@@ -81,6 +81,20 @@ try {
     const text = document.querySelector('#graphConceptCard')?.textContent || '';
     return text.includes('紧致性冒烟测试') && text.includes('掌握状态仅由审核后作答更新');
   });
+  // Verify dual-tone atlas switch and DAG layout toggle on leaf view
+  const initialTone = await page.locator('#graphCanvas').getAttribute('data-atlas-tone');
+  await page.locator('#graphCanvas [data-hud-tone]').click();
+  const toggledTone = await page.locator('#graphCanvas').getAttribute('data-atlas-tone');
+  if (!toggledTone || toggledTone === initialTone) throw new Error('atlas dual-tone toggle did not switch canvas tone');
+  await page.locator('#graphCanvas [data-atlas-layout="dag"]').click();
+  await page.waitForFunction(() => document.querySelector('#graphCanvas')?.dataset.renderer === 'dag-flow' || document.querySelector('#graphCanvas [data-atlas-layout="dag"]')?.getAttribute('aria-pressed') === 'true');
+  await page.locator('#graphCanvas [data-atlas-layout="cosmos"]').click();
+  await page.locator('#graphCanvas [data-hud-tone]').click();
+  await page.locator('#graphCanvas [data-graph-node-id]').first().click();
+  await page.waitForFunction(() => {
+    const text = document.querySelector('#graphConceptCard')?.textContent || '';
+    return text.includes('紧致性冒烟测试') && text.includes('掌握状态仅由审核后作答更新');
+  });
   if (await page.locator('#graphConceptCard.hidden').count()) throw new Error('graph concept card did not open');
   if (await page.locator('[data-learning-concept]').count()) throw new Error('learning path still exposes manual mastery controls');
   await page.locator('#graphConceptCard [data-gc-tab="path"]').click();
