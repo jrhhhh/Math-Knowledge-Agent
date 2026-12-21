@@ -45,7 +45,6 @@
     <button type="button" data-hud-zoom="in" aria-label="放大" title="放大 (+)">＋</button>
     <button type="button" data-hud-fit title="重置视角 (0)">居中</button>
     <span class="atlas-hud-div"></span>
-    <button type="button" data-hud-tone title="切换星盘浅色/深空底色">深空星窗</button>
     <button type="button" data-hud-fullscreen title="切换全屏沉浸探索">全屏</button>
   `;
   canvas.appendChild(hud);
@@ -62,12 +61,6 @@
   const percent = () => (base && view ? Math.round((base.w / view.w) * 100) : 100);
 
   function syncHudLabels() {
-    const tone = canvas.dataset.atlasTone === 'light' ? 'light' : 'dark';
-    const toneBtn = hud.querySelector('[data-hud-tone]');
-    if (toneBtn) {
-      toneBtn.textContent = tone === 'light' ? '深空星空' : '冰川星盘';
-      toneBtn.title = tone === 'light' ? '切换为沉浸深空星空' : '切换为浅色冰川星盘';
-    }
     const fsBtn = hud.querySelector('[data-hud-fullscreen]');
     if (fsBtn) fsBtn.textContent = dialog.open ? '退出全屏' : '全屏';
   }
@@ -166,7 +159,6 @@
     const zoomBtn = event.target.closest('[data-hud-zoom]');
     if (zoomBtn) { zoom(zoomBtn.dataset.hudZoom === 'in' ? 1.25 : 0.8); return; }
     if (event.target.closest('[data-hud-fit]')) { fit(); return; }
-    if (event.target.closest('[data-hud-tone]')) { window.MathGraphRenderer?.toggleAtlasTone?.(); syncHudLabels(); return; }
     if (event.target.closest('[data-hud-fullscreen]')) {
       if (dialog.open) closeFullscreen();
       else openFullscreen();

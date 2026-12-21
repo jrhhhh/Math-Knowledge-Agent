@@ -76,15 +76,15 @@ try {
     nodes: [{ id: concept.id, name: concept.name, type: concept.type, field: concept.field, description: concept.description }],
     edges: [],
   }), graphConcept);
-  // Verify dual-tone atlas switch and DAG layout toggle on leaf view (before inspector drawer opens)
+  // Verify atlas tone follows the sidebar theme toggle and DAG layout toggle works on leaf view
   const initialTone = await page.locator('#graphCanvas').getAttribute('data-atlas-tone');
-  await page.locator('#graphCanvas [data-hud-tone]').click();
-  const toggledTone = await page.locator('#graphCanvas').getAttribute('data-atlas-tone');
-  if (!toggledTone || toggledTone === initialTone) throw new Error('atlas dual-tone toggle did not switch canvas tone');
+  await page.locator('#themeToggle').click();
+  await page.waitForFunction((prev) => document.querySelector('#graphCanvas')?.getAttribute('data-atlas-tone') !== prev, initialTone);
   await page.locator('#graphCanvas [data-atlas-layout="dag"]').click();
   await page.waitForFunction(() => document.querySelector('#graphCanvas [data-atlas-layout="dag"]')?.getAttribute('aria-pressed') === 'true');
   await page.locator('#graphCanvas [data-atlas-layout="cosmos"]').click();
-  await page.locator('#graphCanvas [data-hud-tone]').click();
+  await page.locator('#themeToggle').click();
+  await page.waitForFunction((prev) => document.querySelector('#graphCanvas')?.getAttribute('data-atlas-tone') === prev, initialTone);
   await page.locator('#graphCanvas [data-graph-node-id]').first().click();
   await page.waitForFunction(() => {
     const text = document.querySelector('#graphConceptCard')?.textContent || '';

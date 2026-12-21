@@ -8,7 +8,6 @@
   if (!core || !root || !taxonomy) return;
   const NS = 'http://www.w3.org/2000/svg';
 
-  const TONE_KEY = 'math-agent-atlas-tone';
   const DARK_SHADES = ['#38BDF8', '#A78BFA', '#34D399', '#FBBF24', '#F472B6', '#60A5FA', '#A3E635'];
   const LIGHT_SHADES = ['#1668E8', '#7C3AED', '#0D9488', '#D97706', '#DB2777', '#2563EB', '#4D7C0F'];
   const TYPE_ITEMS = [
@@ -43,30 +42,28 @@
     return n;
   };
 
-  function getStoredTone() {
-    try { return localStorage.getItem(TONE_KEY) || 'dark'; } catch (_) { return 'dark'; }
-  }
-
   function resolveTone() {
-    const pref = getStoredTone();
-    return pref === 'light' ? 'light' : 'dark';
+    const theme = document.documentElement.dataset.theme;
+    if (theme === 'dark' || theme === 'light') return theme;
+    try { return localStorage.getItem('math-agent-theme') === 'dark' ? 'dark' : 'light'; } catch (_) { return 'light'; }
   }
 
   function applyAtlasTone(tone = resolveTone()) {
-    const clean = tone === 'light' ? 'light' : 'dark';
+    const clean = tone === 'dark' ? 'dark' : 'light';
+    if (root.dataset.atlasTone === clean) return;
     root.dataset.atlasTone = clean;
     document.dispatchEvent(new CustomEvent('atlastonechange', { detail: { tone: clean } }));
   }
 
-  function toggleAtlasTone() {
-    const next = root.dataset.atlasTone === 'light' ? 'dark' : 'light';
-    try { localStorage.setItem(TONE_KEY, next); } catch (_) {}
-    applyAtlasTone(next);
-    if (groups.length && current) clusterView(false);
-    window.MathCosmosFX?.syncView();
-  }
-
   applyAtlasTone();
+  new MutationObserver(() => {
+    const prev = root.dataset.atlasTone;
+    applyAtlasTone();
+    if (prev !== root.dataset.atlasTone) {
+      if (groups.length && current) clusterView(false);
+      window.MathCosmosFX?.syncView();
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   function fetchProgressOnce() {
     if (progressLoaded || progressPending) return;
@@ -646,7 +643,6 @@
     clearSelection: core.clearSelection,
     setLayoutMode(mode) { core.setLayoutMode(mode); if (!groups.length && current) decorateLeaf(false); },
     getLayoutMode: core.getLayoutMode,
-    toggleAtlasTone,
     getAtlasTone: () => root.dataset.atlasTone || resolveTone(),
     clear() {
       scopeVersion++;
