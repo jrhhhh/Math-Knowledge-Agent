@@ -24,6 +24,7 @@ function closeGraphConceptCard(restoreFocus = false) {
   if (!card) return;
   card.classList.add('hidden');
   document.getElementById('graphExplorer')?.classList.remove('has-inspector');
+  document.getElementById('graphCanvas')?.classList.remove('has-inspector');
   window.MathGraphRenderer?.clearSelection?.();
   if (restoreFocus && graphInspectorState.trigger?.isConnected) {
     graphInspectorState.trigger.focus({ preventScroll: true });
@@ -77,6 +78,7 @@ async function openGraphConceptCard(concept, options = {}) {
   card.dataset.conceptId = String(concept.id);
   const explorer = document.getElementById('graphExplorer');
   if (explorer?.open) explorer.classList.add('has-inspector');
+  document.getElementById('graphCanvas')?.classList.add('has-inspector');
   window.MathGraphRenderer?.selectNode?.(concept.id);
 
   const canBack = graphInspectorState.cursor > 0;

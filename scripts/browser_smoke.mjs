@@ -76,18 +76,13 @@ try {
     nodes: [{ id: concept.id, name: concept.name, type: concept.type, field: concept.field, description: concept.description }],
     edges: [],
   }), graphConcept);
-  await page.locator('#graphCanvas [data-graph-node-id]').first().click();
-  await page.waitForFunction(() => {
-    const text = document.querySelector('#graphConceptCard')?.textContent || '';
-    return text.includes('紧致性冒烟测试') && text.includes('掌握状态仅由审核后作答更新');
-  });
-  // Verify dual-tone atlas switch and DAG layout toggle on leaf view
+  // Verify dual-tone atlas switch and DAG layout toggle on leaf view (before inspector drawer opens)
   const initialTone = await page.locator('#graphCanvas').getAttribute('data-atlas-tone');
   await page.locator('#graphCanvas [data-hud-tone]').click();
   const toggledTone = await page.locator('#graphCanvas').getAttribute('data-atlas-tone');
   if (!toggledTone || toggledTone === initialTone) throw new Error('atlas dual-tone toggle did not switch canvas tone');
   await page.locator('#graphCanvas [data-atlas-layout="dag"]').click();
-  await page.waitForFunction(() => document.querySelector('#graphCanvas')?.dataset.renderer === 'dag-flow' || document.querySelector('#graphCanvas [data-atlas-layout="dag"]')?.getAttribute('aria-pressed') === 'true');
+  await page.waitForFunction(() => document.querySelector('#graphCanvas [data-atlas-layout="dag"]')?.getAttribute('aria-pressed') === 'true');
   await page.locator('#graphCanvas [data-atlas-layout="cosmos"]').click();
   await page.locator('#graphCanvas [data-hud-tone]').click();
   await page.locator('#graphCanvas [data-graph-node-id]').first().click();

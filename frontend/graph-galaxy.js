@@ -546,6 +546,7 @@
   function show(animate = true) {
     const started = performance.now();
     document.getElementById('graphConceptCard')?.classList.add('hidden');
+    root.classList.remove('has-inspector');
     current = path.at(-1) || { name: '知识宇宙', nodes: original.nodes };
     scopeVersion++;
     aiController?.abort();

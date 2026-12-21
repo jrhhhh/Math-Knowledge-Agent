@@ -385,6 +385,11 @@
   backdrop-filter: blur(16px) saturate(160%);
   -webkit-backdrop-filter: blur(16px) saturate(160%);
   box-shadow: 0 8px 24px rgba(4, 12, 28, 0.18);
+  transition: right 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (min-width: 1120px) {
+  #graphCanvas.has-inspector:not(.orbit-expanded) .atlas-hud-island,
+  #graphCanvas.has-inspector:not(.orbit-expanded) .galaxy-navigation { right: 416px; }
 }
 
 .atlas-hud-island button {
