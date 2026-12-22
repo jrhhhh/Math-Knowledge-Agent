@@ -1,4 +1,5 @@
 """Finite series explorations and bounded real-valued surface sampling."""
+from functools import lru_cache
 import math
 from typing import Literal
 
@@ -9,6 +10,8 @@ from app.api.math_lab import X, expression, real_number, bounded
 
 router = APIRouter(prefix='/math-lab', tags=['Math experiments'])
 Y = s.Symbol('y', real=True)
+A_PARAM = s.Symbol('a', real=True)
+B_PARAM = s.Symbol('b', real=True)
 
 
 class SeriesInput(BaseModel):
@@ -82,18 +85,48 @@ class SurfaceInput(BaseModel):
     resolution: int = Field(default=31, ge=15, le=41)
 
 
-def surface(payload):
+@lru_cache(maxsize=64)
+def _surface_template(expr_text: str):
     constraints = []
-    f = expression(payload['expression'], constraints, {'x':X, 'y':Y, 'a':s.Rational(str(payload.get('a',1))), 'b':s.Rational(str(payload.get('b',1)))})
-    if f.has(s.zoo,s.oo,-s.oo,s.nan,s.I): raise ValueError('请使用具有实数定义域的有限值函数')
-    terms = list(dict.fromkeys([f,*constraints]))
-    evaluators = [s.lambdify((X,Y),term,modules='math',cse=True) for term in terms]
-    def value(x,y):
+    f_tpl = expression(expr_text, constraints, {'x': X, 'y': Y, 'a': A_PARAM, 'b': B_PARAM})
+    terms = list(dict.fromkeys([f_tpl, *constraints]))
+    evaluators = tuple(s.lambdify((X, Y, A_PARAM, B_PARAM), term, modules='math', cse=True) for term in terms)
+    return f_tpl, tuple(constraints), evaluators, s.diff(f_tpl, X), s.diff(f_tpl, Y)
+
+
+def surface(payload):
+    a_val = float(payload.get('a', 1))
+    b_val = float(payload.get('b', 1))
+    a_rat, b_rat = s.Rational(str(a_val)), s.Rational(str(b_val))
+    expr_text = payload['expression']
+    use_template = True
+    try:
+        f_tpl, constraints_tpl, evaluators_4, dx_tpl, dy_tpl = _surface_template(expr_text)
+        subs_map = {A_PARAM: a_rat, B_PARAM: b_rat}
+        f = f_tpl.subs(subs_map)
+        if f.has(s.zoo, s.oo, -s.oo, s.nan, s.I) or any(c.subs(subs_map).has(s.zoo, s.oo, -s.oo, s.nan, s.I) for c in constraints_tpl):
+            raise ValueError('请使用具有实数定义域的有限值函数')
+        dx_expr = dx_tpl.subs(subs_map)
+        dy_expr = dy_tpl.subs(subs_map)
+    except ValueError:
+        use_template = False
+        constraints = []
+        f = expression(expr_text, constraints, {'x': X, 'y': Y, 'a': a_rat, 'b': b_rat})
+        if f.has(s.zoo, s.oo, -s.oo, s.nan, s.I):
+            raise ValueError('请使用具有实数定义域的有限值函数')
+        terms = list(dict.fromkeys([f, *constraints]))
+        evaluators_2 = [s.lambdify((X, Y), term, modules='math', cse=True) for term in terms]
+        dx_expr = s.diff(f, X)
+        dy_expr = s.diff(f, Y)
+
+    def value(x, y):
         try:
-            outputs = [complex(evaluate(x,y)) for evaluate in evaluators]
-            if any(abs(v.imag)>1e-12 or not math.isfinite(v.real) for v in outputs): return None
+            outputs = [complex(ev(x, y, a_val, b_val)) for ev in evaluators_4] if use_template else [complex(ev(x, y)) for ev in evaluators_2]
+            if any(abs(v.imag) > 1e-12 or not math.isfinite(v.real) for v in outputs):
+                return None
             return float(outputs[0].real)
-        except (ValueError,ZeroDivisionError,OverflowError,TypeError): return None
+        except (ValueError, ZeroDivisionError, OverflowError, TypeError):
+            return None
     count, radius = payload['resolution'],payload['radius']
     axis = [-radius+2*radius*i/(count-1) for i in range(count)]
     grid = [[value(x,y) for x in axis] for y in axis]
@@ -122,7 +155,7 @@ def surface(payload):
             else: dy=derivative
     return {'axis':axis,'grid':grid,'z_min':min(finite),'z_max':max(finite),
             'valid_points':len(finite),'total_points':count*count,
-            'function':s.latex(f),'dx_latex':s.latex(s.diff(f,X)), 'dy_latex':s.latex(s.diff(f,Y)),
+            'function':s.latex(f),'dx_latex':s.latex(dx_expr), 'dy_latex':s.latex(dy_expr),
             'point':{'x':x,'y':y,'z':z,'dx':dx,'dy':dy},
             'engine':'SymPy '+s.__version__+' + 实数网格采样'}
 

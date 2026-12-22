@@ -120,6 +120,23 @@ try {
   await page.locator('#labCompute').click();
   await page.waitForFunction(() => document.querySelector('#labResult')?.textContent.includes('跨越'), null, { timeout: 20000 });
   if (await page.locator('#labPlot > g rect').count()) throw new Error('invalid integral retained stale Riemann rectangles');
+  // Verify upgraded Study Notes split-pane & live preview editor
+  await page.getByRole('link', { name: '笔记', exact: true }).click();
+  await page.waitForSelector('#noteReader');
+  await page.locator('#newNote').click();
+  await page.waitForSelector('#noteDialog[open]');
+  if (!(await page.locator('#noteLivePreview').isVisible())) throw new Error('note live preview pane missing');
+  await page.locator('#closeNote').click();
+  // Verify Practice math symbol bar & preview toggle
+  await page.getByRole('link', { name: '练习', exact: true }).click();
+  await page.waitForSelector('#practiceMathBar');
+  if (!(await page.locator('#togglePracticePreview').isVisible())) throw new Error('practice live formula preview button missing');
+  // Verify full-app Cmd+K Spotlight includes Math Lab scenarios
+  await page.locator('#openCommandPalette').click();
+  await page.waitForSelector('#commandPalette[open]');
+  await page.locator('#cmdInput').fill('Jordan');
+  await page.waitForFunction(() => document.querySelector('#cmdResults')?.textContent.includes('Jordan 块不可对角化'));
+  await page.keyboard.press('Escape');
   console.log(`Browser smoke passed: ${formulaCount} MathJax formulas rendered.`);
 } finally {
   await browser.close();

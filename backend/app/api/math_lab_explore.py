@@ -1,4 +1,5 @@
 """Additional teaching experiments; exact algebra and explicitly sampled graphics."""
+from functools import lru_cache
 import math
 import re
 from typing import Literal
@@ -53,33 +54,42 @@ def curve_samples(fn,left,right,count=301):
     return [[left+(right-left)*i/(count-1),fn(left+(right-left)*i/(count-1))] for i in range(count)]
 
 
-def taylor(p):
-    f,evaluate=sampler(p['expression'],{'x':X})
-    c=s.Rational(str(p['center']))
-    if evaluate(float(c)) is None:raise ValueError('展开点不在函数的有限实数定义域内')
-    domain=s.calculus.util.continuous_domain(f,X,s.S.Reals)
-    if domain.interior.contains(c)!=s.true:raise ValueError('Taylor 展开点须在实数定义域内部')
-    poly=0
-    for k in range(p['order']+1):
-        derivative=s.diff(f,X,k)
-        coeff=derivative.subs(X,c)
+@lru_cache(maxsize=64)
+def _taylor_parts(expr_text: str, center_str: str, order: int):
+    f, evaluate = sampler(expr_text, {'x': X})
+    c = s.Rational(center_str)
+    if evaluate(float(c)) is None:
+        raise ValueError('展开点不在函数的有限实数定义域内')
+    domain = s.calculus.util.continuous_domain(f, X, s.S.Reals)
+    if domain.interior.contains(c) != s.true:
+        raise ValueError('Taylor 展开点须在实数定义域内部')
+    poly = 0
+    for k in range(order + 1):
+        derivative = s.diff(f, X, k)
+        coeff = derivative.subs(X, c)
         # A finite value alone does not establish existence of the derivative (e.g. |x| at 0).
-        if real_number(coeff) is None or coeff.has(s.Derivative,s.Subs):raise ValueError('此阶导数在展开点不存在或无法确定，请换点或降低阶数')
-        if k>0:
-            prev=s.diff(f,X,k-1)
-            q=(prev-prev.subs(X,c))/(X-c)
-            lo,hi=s.limit(q,X,c,dir='-'),s.limit(q,X,c,dir='+')
-            if real_number(lo) is None or s.simplify(lo-hi)!=0 or s.simplify(hi-coeff)!=0:
+        if real_number(coeff) is None or coeff.has(s.Derivative, s.Subs):
+            raise ValueError('此阶导数在展开点不存在或无法确定，请换点或降低阶数')
+        if k > 0:
+            prev = s.diff(f, X, k - 1)
+            q = (prev - prev.subs(X, c)) / (X - c)
+            lo, hi = s.limit(q, X, c, dir='-'), s.limit(q, X, c, dir='+')
+            if real_number(lo) is None or s.simplify(lo - hi) != 0 or s.simplify(hi - coeff) != 0:
                 raise ValueError(f'展开点的第 {k} 阶双侧导数不存在或无法确定')
-        poly+=coeff*(X-c)**k/s.factorial(k)
-    _,approx=sampler(str(poly),{'x':X})
+        poly += coeff * (X - c) ** k / s.factorial(k)
+    _, approx = sampler(str(poly), {'x': X})
+    return evaluate, approx, s.latex(poly)
+
+
+def taylor(p):
+    evaluate, approx, poly_latex = _taylor_parts(p['expression'], str(p['center']), int(p['order']))
     samples=curve_samples(evaluate,p['left'],p['right'])
     approximation=curve_samples(approx,p['left'],p['right'])
     errors=[[x,None if y is None or approximation[i][1] is None else abs(y-approximation[i][1])] for i,(x,y) in enumerate(samples)]
     finite=[e for _,e in errors if e is not None and math.isfinite(e)]
     if not finite:raise ValueError('当前区间没有可比较的有限实数值')
     return {'curves':[{'label':'原函数','points':samples},{'label':'Taylor 多项式','points':approximation}],
-            'error_curve':errors,'max_sample_error':max(finite),'polynomial':s.latex(poly),
+            'error_curve':errors,'max_sample_error':max(finite),'polynomial':poly_latex,
             'note':'最大误差仅针对绘图采样点；不是严格误差上界，也未判定 Taylor 级数的收敛范围。'}
 
 

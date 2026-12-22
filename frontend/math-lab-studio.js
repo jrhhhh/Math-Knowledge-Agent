@@ -822,4 +822,20 @@
   renderScenarios();
   syncToolsVisibility();
   renderAnimBar();
+
+  const allScenarios = [
+    ...SCENARIOS.analysis.map((s) => ({ id: s.id, subject: '数学分析', tag: s.tag, title: s.title, desc: s.desc })),
+    ...SCENARIOS.algebra.map((s) => ({ id: s.id, subject: '高等代数', tag: s.tag, title: s.title, desc: s.desc })),
+  ];
+  window.MathLabStudio = {
+    scenarios: allScenarios,
+    runScenario(id) {
+      const found = [...SCENARIOS.analysis, ...SCENARIOS.algebra].find((s) => s.id === id);
+      if (!found) return false;
+      window.MathWorkspace?.showView('math-lab');
+      stopAnimation();
+      found.run();
+      return true;
+    },
+  };
 })();

@@ -58,6 +58,13 @@ def update_note(note_id:int,payload:dict,db:Session=Depends(get_db)):
     for key,value in updates.items():setattr(note,key,value)
     note.updated_at=utcnow_naive();db.commit();db.refresh(note);return serialize(note)
 
+@router.delete('/{note_id}')
+def delete_note(note_id:int,db:Session=Depends(get_db)):
+    note=db.query(StudyNote).filter(StudyNote.id==note_id).first()
+    if not note:raise HTTPException(404,detail='笔记不存在')
+    db.delete(note);db.commit()
+    return {'deleted':True,'id':note_id}
+
 @router.get('/{note_id}/export')
 def export_note(note_id:int,db:Session=Depends(get_db)):
     note=db.query(StudyNote).filter(StudyNote.id==note_id).first()

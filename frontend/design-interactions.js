@@ -711,7 +711,7 @@
       <div class="cmd-head">
         <img class="cmd-head-logo" src="${getBrandLogoSrc()}" alt="" aria-hidden="true" />
         <span class="cmd-head-icon" data-ui-icon="search" aria-hidden="true"></span>
-        <input id="cmdInput" type="search" placeholder="搜索知识点、历史对话或跳转工作区…" autocomplete="off" />
+        <input id="cmdInput" type="search" placeholder="搜索知识点、笔记、习题、教材、实验情景或命令…" autocomplete="off" />
         <span class="cmd-esc">ESC</span>
       </div>
       <div id="cmdResults" class="cmd-results" role="listbox"></div>
@@ -729,6 +729,35 @@
   let cmdIndex = 0;
   let cmdSearchAbort = null;
   let cmdDebounce = 0;
+  let lastPaletteExecuteAt = 0;
+  const spotlightCache = { at: 0, notes: [], problems: [], docs: [] };
+  let spotlightWarmPromise = null;
+
+  async function warmSpotlightCache(force = false) {
+    if (!force && Date.now() - spotlightCache.at < 15000) return;
+    if (spotlightWarmPromise) return spotlightWarmPromise;
+    spotlightWarmPromise = (async () => {
+      const fetchJson = async (url) => {
+        try {
+          const r = await fetch(url);
+          return r.ok ? await r.json() : null;
+        } catch (_) {
+          return null;
+        }
+      };
+      const localNotes = window.MathNotes?.getItems?.();
+      const [notesRes, problemsRes, docsRes] = await Promise.all([
+        localNotes?.length ? Promise.resolve({ items: localNotes }) : fetchJson(`${apiBase()}/notes`),
+        fetchJson(`${apiBase()}/problems/`),
+        fetchJson(`${apiBase()}/knowledge/documents`),
+      ]);
+      if (notesRes?.items) spotlightCache.notes = notesRes.items;
+      if (Array.isArray(problemsRes)) spotlightCache.problems = problemsRes;
+      if (docsRes?.items) spotlightCache.docs = docsRes.items;
+      spotlightCache.at = Date.now();
+    })().finally(() => { spotlightWarmPromise = null; });
+    return spotlightWarmPromise;
+  }
 
   const workspaceEntries = [
     { group: '工作区', icon: 'chat', title: '学习对话', sub: 'Alt+1', run: () => window.MathWorkspace?.showView('ask') },
@@ -745,6 +774,7 @@
     const isDark = document.documentElement.dataset.theme === 'dark';
     return [
       { group: '快捷操作', icon: 'plus', title: '新建数学对话', sub: '对话', run: () => { window.MathWorkspace?.showView('ask'); getEl('newConversation')?.click(); } },
+      { group: '快捷操作', icon: 'file', title: '新建学习笔记', sub: '笔记', run: () => { window.MathWorkspace?.showView('study-notes'); window.MathNotes?.openDraft?.({ draft: true }); } },
       { group: '快捷操作', icon: 'sigma', title: '打开/收起数学符号键盘', sub: '公式', run: () => { window.MathWorkspace?.showView('ask'); getEl('toggleMathDock')?.click(); } },
       { group: '快捷操作', icon: 'book', title: '模式：讲解题目', sub: '学习', run: () => window.MathWorkspace?.setMode('explain') },
       { group: '快捷操作', icon: 'bulb', title: '模式：给我提示', sub: '学习', run: () => window.MathWorkspace?.setMode('hint') },
@@ -767,12 +797,77 @@
     }));
   }
 
+  function getSpotlightEntries(q) {
+    const match = (...fields) => !q || fields.some((f) => String(f || '').toLowerCase().includes(q));
+    const notesPool = window.MathNotes?.getItems?.()?.length ? window.MathNotes.getItems() : spotlightCache.notes;
+    const noteEntries = notesPool
+      .filter((n) => match(n.title, n.course, n.content))
+      .slice(0, q ? 6 : 2)
+      .map((n) => ({
+        group: '学习笔记',
+        icon: 'file',
+        title: n.title,
+        sub: `${n.course || '未分课程'}${n.favorite ? ' · ★' : ''}`,
+        run: () => {
+          window.MathWorkspace?.showView('study-notes');
+          window.MathNotes?.select?.(n.id);
+        },
+      }));
+
+    const problemEntries = spotlightCache.problems
+      .filter((p) => match(p.title, p.content, p.difficulty))
+      .slice(0, q ? 6 : 0)
+      .map((p) => ({
+        group: '习题本',
+        icon: 'pen',
+        title: p.title,
+        sub: `${p.difficulty || '练习题'} · 打开作答`,
+        run: () => {
+          window.MathWorkspace?.showView('practice');
+          const sel = getEl('practiceProblem');
+          if (sel) {
+            sel.value = String(p.id);
+            sel.dispatchEvent(new Event('change'));
+          }
+          window.loadPracticeProblem?.();
+        },
+      }));
+
+    const docEntries = spotlightCache.docs
+      .filter((d) => match(d.title, d.course, d.chapter))
+      .slice(0, q ? 5 : 0)
+      .map((d) => ({
+        group: '教材书库',
+        icon: 'book',
+        title: d.title,
+        sub: `${d.course || '教材'} · ${d.page_count || d.chunk_count || ''} 页`,
+        run: () => {
+          window.MathWorkspace?.showView('course-reader');
+          window.MathCourseReader?.openSource?.(Number(d.id), 1);
+        },
+      }));
+
+    const scenarioEntries = (window.MathLabStudio?.scenarios || [])
+      .filter((s) => match(s.title, s.tag, s.desc, s.subject))
+      .slice(0, q ? 6 : 2)
+      .map((s) => ({
+        group: '数学实验情景',
+        icon: 'flask',
+        title: `${s.tag} · ${s.title}`,
+        sub: `${s.subject} · ${s.desc}`,
+        run: () => window.MathLabStudio?.runScenario?.(s.id),
+      }));
+
+    return { noteEntries, problemEntries, docEntries, scenarioEntries };
+  }
+
   function renderPaletteResults(conceptMatches = []) {
     const q = cmdInput.value.trim().toLowerCase();
     const basePool = [...workspaceEntries, ...getQuickActions(), ...getConversationEntries()];
     const filtered = q
       ? basePool.filter((item) => item.title.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q))
-      : [...workspaceEntries.slice(0, 6), ...getQuickActions().slice(0, 4), ...getConversationEntries().slice(0, 4)];
+      : [...workspaceEntries.slice(0, 6), ...getQuickActions().slice(0, 4), ...getConversationEntries().slice(0, 3)];
+    const { noteEntries, problemEntries, docEntries, scenarioEntries } = getSpotlightEntries(q);
 
     const combined = [
       ...conceptMatches.map((c) => ({
@@ -782,6 +877,10 @@
         sub: `${c.field || '数学'} · 工作台`,
         run: () => window.MathConceptWorkbench?.open(c),
       })),
+      ...noteEntries,
+      ...problemEntries,
+      ...docEntries,
+      ...scenarioEntries,
       ...filtered,
     ];
 
@@ -789,7 +888,7 @@
     cmdIndex = 0;
 
     if (!combined.length) {
-      cmdResults.innerHTML = '<div class="cmd-empty">没有找到匹配的知识点、对话或命令</div>';
+      cmdResults.innerHTML = '<div class="cmd-empty">没有找到匹配的知识点、笔记、习题、教材或命令</div>';
       return;
     }
 
@@ -820,19 +919,26 @@
   function executePaletteItem(index) {
     const item = cmdItems[index];
     if (!item) return;
+    lastPaletteExecuteAt = performance.now();
     palette.close();
+    getEl('openCommandPalette')?.blur();
     item.run();
   }
 
   function openPalette() {
+    if (performance.now() - lastPaletteExecuteAt < 280) return;
     if (palette.open) {
       palette.close();
       return;
     }
+    getEl('openCommandPalette')?.blur();
     cmdInput.value = '';
     renderPaletteResults([]);
     palette.showModal();
     cmdInput.focus();
+    warmSpotlightCache().then(() => {
+      if (palette.open) renderPaletteResults([]);
+    });
   }
 
   getEl('openCommandPalette')?.addEventListener('click', openPalette);
@@ -858,7 +964,11 @@
   cmdInput.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowDown') { event.preventDefault(); highlightPaletteIndex(cmdIndex + 1); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); highlightPaletteIndex(cmdIndex - 1); }
-    else if (event.key === 'Enter' && cmdItems.length) { event.preventDefault(); executePaletteItem(cmdIndex); }
+    else if (event.key === 'Enter' && cmdItems.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      executePaletteItem(cmdIndex);
+    }
   });
 
   // Shortcuts Help Sheet (#shortcutsDialog)

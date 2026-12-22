@@ -2,7 +2,7 @@ import unittest,json
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.database import Base
-from app.api.notes import create_note,update_note,list_notes,export_note
+from app.api.notes import create_note,update_note,list_notes,export_note,delete_note
 from app.models.answer_record import AnswerRecord
 from app.models.answer_evidence import AnswerEvidence
 from app.models.study_note import StudyNote
@@ -26,3 +26,11 @@ class StudyNoteTests(unittest.TestCase):
         export=export_note(note['id'],db).body.decode();self.assertIn('多项式范围',export);self.assertIn('1/3',export);self.assertIn('我的理解',export)
         with self.assertRaises(Exception):update_note(note['id'],{'content':''},db)
         self.assertEqual(db.query(StudyNote).one().content,'我的理解');db.close()
+    def test_delete_note_removes_record_and_rejects_missing(self):
+        engine=create_engine('sqlite:///:memory:');Base.metadata.create_all(engine);db=sessionmaker(bind=engine)()
+        note=create_note({'title':'待删笔记','course':'数学分析','content':'内容'},db)
+        res=delete_note(note['id'],db)
+        self.assertEqual(res,{'deleted':True,'id':note['id']})
+        self.assertEqual(list_notes(None,db)['items'],[])
+        with self.assertRaises(Exception):delete_note(note['id'],db)
+        db.close()
