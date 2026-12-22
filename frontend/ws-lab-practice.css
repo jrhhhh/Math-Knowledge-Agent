@@ -105,7 +105,118 @@
 #labMatrixResults td, #labMatrixResults th { border-bottom: 1px solid var(--border-subtle); padding: 8px 12px; text-align: left; }
 #labMatrixResults th { background: var(--bg-surface-2); color: var(--ink-muted); font-weight: 600; }
 .lab-condition { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--glass-rim); border-radius: var(--r-md); background: var(--bg-surface-2); color: var(--ink-secondary); font-size: 12.5px; line-height: 1.7; }
-#labToStudy { margin-top: 10px; }
+#labToStudy { margin-top: 0; }
+
+/* Curated Scenarios, Editable Outputs, KPI Chips, 3B1B Animation Bar & Plot Tools */
+.lab-scenarios {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 14px; padding: 8px 12px;
+  border: 1px solid var(--glass-rim); border-radius: var(--r-md);
+  background: var(--bg-surface); backdrop-filter: var(--glass-blur); box-shadow: var(--shadow-xs);
+}
+.lab-scenarios-label {
+  flex: none; font: 600 11px/1 var(--font-mono); letter-spacing: 0.05em;
+  color: var(--ink-muted); padding-right: 4px;
+}
+.lab-scenarios-strip {
+  display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; min-width: 0;
+}
+.lab-scenarios-strip::-webkit-scrollbar { display: none; }
+.lab-scenario-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px !important; border-radius: var(--r-pill) !important;
+  background: var(--bg-surface-2) !important; font-size: 12px !important;
+  white-space: nowrap;
+}
+.lab-scenario-chip em {
+  font-style: normal; font: 600 10px/1 var(--font-mono);
+  padding: 2px 5px; border-radius: var(--r-xs);
+  background: var(--accent-soft); color: var(--accent);
+}
+.lab-scenario-chip:hover { border-color: var(--accent-border) !important; background: var(--accent-soft) !important; }
+
+.lab-editable-output {
+  cursor: pointer; padding: 2px 7px; border-radius: var(--r-xs);
+  border: 1px dashed var(--accent-border); background: var(--accent-soft);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.lab-editable-output:hover { background: var(--bg-elevated); border-style: solid; }
+.lab-inline-num {
+  width: 64px !important; display: inline-block !important; margin: 0 !important;
+  padding: 1px 5px !important; font: 600 12px/1.2 var(--font-mono) !important;
+  border-radius: 5px !important; text-align: right;
+}
+
+.lab-drag-handle { cursor: grab; }
+.lab-drag-handle:hover .lab-handle-halo { opacity: 0.34; }
+#labPlot.lab-dragging, #labPlot.lab-dragging .lab-drag-handle { cursor: grabbing !important; }
+
+.lab-hover-pill {
+  position: absolute; z-index: 5;
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 5px 11px; border: 1px solid var(--glass-rim); border-radius: var(--r-pill);
+  background: var(--bg-elevated); backdrop-filter: var(--glass-blur-strong);
+  box-shadow: var(--shadow-md); color: var(--ink-primary);
+  font: 500 11.5px/1.2 var(--font-mono); pointer-events: none; white-space: nowrap;
+}
+.lab-hover-pill[hidden] { display: none; }
+.lab-hover-pill b { color: var(--accent); font-weight: 700; }
+
+.lab-plot-tools {
+  position: absolute; top: 12px; left: 12px; z-index: 4;
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px;
+  border: 1px solid var(--glass-rim); border-radius: var(--r-sm);
+  background: var(--bg-elevated); backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-xs);
+}
+.lab-plot-tools button {
+  height: 24px; padding: 0 7px !important; border: 0 !important; box-shadow: none !important;
+  background: transparent !important; font: 600 11px/1 var(--font-mono) !important; color: var(--ink-secondary);
+}
+.lab-plot-tools button:hover { background: var(--accent-soft) !important; color: var(--accent) !important; }
+.lab-zoom-group { display: inline-flex; align-items: center; gap: 2px; }
+.lab-zoom-group[hidden] { display: none; }
+#labZoomReadout { min-width: 36px; text-align: center; font: 600 10.5px/1 var(--font-mono); color: var(--ink-muted); }
+.lab-tool-sep { width: 1px; height: 14px; margin: 0 3px; background: var(--border-default); }
+
+.lab-anim-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  margin-top: 10px; padding: 9px 13px;
+  border: 1px solid var(--glass-rim); border-radius: var(--r-md);
+  background: var(--bg-surface); backdrop-filter: var(--glass-blur); box-shadow: var(--shadow-xs);
+}
+.lab-anim-bar[hidden] { display: none; }
+.lab-play-btn {
+  padding: 6px 12px !important; border-color: var(--accent-border) !important;
+  background: var(--accent-soft) !important; color: var(--accent) !important; font-weight: 600 !important;
+}
+.lab-play-btn[aria-pressed="true"] {
+  background: var(--accent-gradient) !important; color: #FFFFFF !important; border-color: transparent !important;
+}
+.lab-morph-slider {
+  flex: 1 1 220px; display: flex; align-items: center; gap: 10px; margin: 0;
+  font-size: 12px; color: var(--ink-secondary);
+}
+.lab-morph-slider input[type="range"] { flex: 1; margin-top: 0 !important; }
+.lab-morph-slider output { font: 600 12px/1 var(--font-mono); color: var(--accent); min-width: 34px; text-align: right; }
+.lab-anim-caption { font-size: 12px; color: var(--ink-muted); }
+
+.lab-kpi-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.lab-kpi-chip {
+  flex: 1 1 140px; display: grid; gap: 3px;
+  padding: 8px 11px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+  background: var(--bg-surface-2); position: relative; padding-left: 16px;
+}
+.lab-kpi-chip i {
+  position: absolute; left: 8px; top: 11px; width: 4px; height: calc(100% - 22px);
+  border-radius: 4px; background: var(--kpi-color, var(--accent));
+}
+.lab-kpi-chip small { font-size: 11px; color: var(--ink-muted); }
+.lab-kpi-chip b { font: 600 13px/1.3 var(--font-mono); color: var(--ink-primary); }
+.lab-kpi-note { margin: 8px 0 0; font-size: 12px; color: var(--ink-secondary); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+
+.lab-footer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 
 .visual-matrix-editor { margin: 8px 0 14px; }
 .matrix-entry-scroll { overflow-x: auto; padding: 6px 0; }

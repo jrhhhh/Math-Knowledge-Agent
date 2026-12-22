@@ -1,7 +1,13 @@
 """Bounded local symbolic experiments. No Python eval or model-generated numbers."""
 import ast
+import atexit
+import copy
+import json
 import math
 import multiprocessing as mp
+import threading
+from collections import OrderedDict
+from functools import lru_cache
 from itertools import combinations
 from queue import Empty
 
@@ -73,15 +79,12 @@ class CalculusInput(BaseModel):
     n: int = Field(default=30,ge=1,le=200)
 
 
-def calculus(payload):
+@lru_cache(maxsize=64)
+def _symbolic_calculus_parts(expr_text: str):
     domain_terms=[]
-    f=expression(payload['expression'],domain_terms);mode=payload['mode']
+    f=expression(expr_text,domain_terms)
     domain_terms=list(dict.fromkeys([f,*domain_terms]))
     if any(term.has(s.zoo,s.oo,-s.oo,s.nan,s.I) for term in domain_terms):raise ValueError('请使用有实数定义域的有限值函数')
-    if mode not in ('derivative','integral'):raise ValueError('实验类型无效')
-    # Periodic ImageSet complements are often undecidable via Set.contains.
-    # For affine trig arguments enumerate poles numerically on bounded intervals,
-    # retaining an exact symbolic domain for display. Other expressions use SymPy.
     periodic=[]
     for atom in set().union(*(term.atoms(s.tan,s.cot,s.sec,s.csc) for term in domain_terms)):
         argument=atom.args[0];slope=s.diff(argument,X);offset=argument.subs(X,0)
@@ -106,6 +109,23 @@ def calculus(payload):
         arg=atom.args[0];slope=s.diff(arg,X);offset=arg.subs(X,0)
         poles=s.ImageSet(s.Lambda(k,(s.pi*(k+s.Rational(str(shift)))-offset)/slope),s.S.Integers)
         domain=s.Complement(domain,poles)
+    d=s.diff(f,X)
+    if f.func in (s.tan,s.cot,s.sec,s.csc):
+        u=f.args[0];scale=s.diff(u,X)
+        primitives={s.tan:-s.log(s.Abs(s.cos(u))),s.cot:s.log(s.Abs(s.sin(u))),
+                    s.sec:s.log(s.Abs(s.sec(u)+s.tan(u))),s.csc:-s.log(s.Abs(s.csc(u)+s.cot(u)))}
+        F=primitives[f.func]/scale
+    else:F=s.integrate(f,X)
+    return (
+        f, d, F, base_domain, domain, tuple(periodic),
+        s.latex(f), s.latex(d), s.latex(F) if not F.has(s.Integral) else None, s.latex(domain),
+    )
+
+
+def calculus(payload):
+    mode=payload['mode']
+    if mode not in ('derivative','integral'):raise ValueError('实验类型无效')
+    f,d,F,base_domain,domain,periodic,f_latex,d_latex,F_latex,domain_latex=_symbolic_calculus_parts(payload['expression'])
     def contains(point):
         if base_domain.contains(point)!=s.true:return False
         for _,slope,offset,shift in periodic:
@@ -118,19 +138,12 @@ def calculus(payload):
             ends=sorted(((slope*float(a)+offset)/math.pi-shift,(slope*float(b)+offset)/math.pi-shift))
             if math.ceil(ends[0]-1e-12)<=math.floor(ends[1]+1e-12):return False
         return True
-    d=s.diff(f,X)
-    if f.func in (s.tan,s.cot,s.sec,s.csc):
-        u=f.args[0];scale=s.diff(u,X)
-        primitives={s.tan:-s.log(s.Abs(s.cos(u))),s.cot:s.log(s.Abs(s.sin(u))),
-                    s.sec:s.log(s.Abs(s.sec(u)+s.tan(u))),s.csc:-s.log(s.Abs(s.csc(u)+s.cot(u)))}
-        F=primitives[f.func]/scale
-    else:F=s.integrate(f,X)
     xmin=min(-6,payload['a'],payload['b'],payload['x']-1);xmax=max(6,payload['a'],payload['b'],payload['x']+payload['h']+1)
     samples=[]
     for i in range(481):
         x=xmin+(xmax-xmin)*i/480
         samples.append([x,real_number(f.subs(X,x)) if contains(s.Rational(str(x))) else None])
-    result={'function':s.latex(f),'derivative':s.latex(d),'primitive':s.latex(F) if not F.has(s.Integral) else None,'domain':s.latex(domain),'samples':samples,'x_min':xmin,'x_max':xmax,'engine':'SymPy '+s.__version__}
+    result={'function':f_latex,'derivative':d_latex,'primitive':F_latex,'domain':domain_latex,'samples':samples,'x_min':xmin,'x_max':xmax,'engine':'SymPy '+s.__version__}
     if mode=='derivative':
         x=s.Rational(str(payload['x']));h=s.Rational(str(payload['h']))
         if h==0:
@@ -204,38 +217,118 @@ def matrix_analysis(payload):
     return {'matrix':[[str(q) for q in A.row(i)] for i in range(n)],'size':n,'determinant':str(det),'trace':str(A.trace()),'rank':rank,'nullity':n-rank,'characteristic':s.latex(char),'minimal':s.latex(minimal),'rref':[[str(q) for q in A.rref()[0].row(i)] for i in range(n)],'inverse':[[str(q) for q in A.inv().row(i)] for i in range(n)] if det else None,'nullspace':[[str(q) for q in v] for v in A.nullspace()],'eigenvalues':eigen,'directions':directions,'principal_minors':principal,'leading_minors':leading,'symmetric':symmetric,'positive_definite':positive,'positive_semidefinite':semipositive,'diagonalizable_complex':diagonal_C,'diagonalizable_real':diagonal_C and all(val.is_real is True for val,_,_ in eigen_data),'checks':checks,'engine':'SymPy '+s.__version__}
 
 
+def _execute_kind(kind, payload):
+    if kind == 'explore':
+        from app.api.math_lab_explore import explore
+        return explore(payload)
+    if kind in ('series', 'surface'):
+        from app.api.math_lab_extra import series, surface
+        return series(payload) if kind == 'series' else surface(payload)
+    return calculus(payload) if kind == 'calculus' else matrix_analysis(payload)
+
+
 def worker(kind,payload,queue):
     try:
-        if kind == 'explore':
-            from app.api.math_lab_explore import explore
-            result = explore(payload)
-        elif kind in ('series', 'surface'):
-            from app.api.math_lab_extra import series, surface
-            result = series(payload) if kind == 'series' else surface(payload)
-        else: result = calculus(payload) if kind == 'calculus' else matrix_analysis(payload)
-        queue.put({'result': result})
+        queue.put({'result': _execute_kind(kind, payload)})
     except Exception as exc:queue.put({'error':str(exc) or '该对象目前无法计算'})
 
 
+def _warm_worker_loop(req_q, res_q):
+    while True:
+        item = req_q.get()
+        if item is None:
+            break
+        kind, payload = item
+        try:
+            res_q.put({'result': _execute_kind(kind, payload)})
+        except Exception as exc:
+            res_q.put({'error': str(exc) or '该对象目前无法计算'})
+
+
+_RESULT_CACHE: OrderedDict = OrderedDict()
+_CACHE_MAX = 256
+_CACHE_LOCK = threading.Lock()
+_WORKER_LOCK = threading.Lock()
+_WORKER_PROC = None
+_WORKER_REQ = None
+_WORKER_RES = None
+
+
+def _shutdown_worker():
+    global _WORKER_PROC, _WORKER_REQ, _WORKER_RES
+    proc, req_q, res_q = _WORKER_PROC, _WORKER_REQ, _WORKER_RES
+    _WORKER_PROC = _WORKER_REQ = _WORKER_RES = None
+    if proc is not None:
+        try:
+            if proc.is_alive():
+                if req_q is not None:
+                    try:
+                        req_q.put_nowait(None)
+                    except Exception:
+                        pass
+                proc.join(timeout=0.35)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(timeout=1)
+        except Exception:
+            pass
+    for q in (req_q, res_q):
+        if q is not None:
+            try:
+                q.close()
+                q.cancel_join_thread()
+            except Exception:
+                pass
+
+
+atexit.register(_shutdown_worker)
+
+
+def _ensure_warm_worker():
+    global _WORKER_PROC, _WORKER_REQ, _WORKER_RES
+    if _WORKER_PROC is not None and _WORKER_PROC.is_alive():
+        return _WORKER_REQ, _WORKER_RES
+    _shutdown_worker()
+    ctx = mp.get_context('spawn')
+    req_q = ctx.Queue()
+    res_q = ctx.Queue()
+    proc = ctx.Process(target=_warm_worker_loop, args=(req_q, res_q), daemon=True)
+    proc.start()
+    _WORKER_PROC, _WORKER_REQ, _WORKER_RES = proc, req_q, res_q
+    return req_q, res_q
+
+
 def bounded(kind,payload):
-    ctx=mp.get_context('spawn')
-    q=None
-    p=None
-    try:
-        q=ctx.Queue()
-        p=ctx.Process(target=worker,args=(kind,payload,q))
-        p.start()
-        value=q.get(timeout=12)
-        if 'error' in value:raise HTTPException(400,detail=value['error'])
-        return value['result']
-    except Empty:raise HTTPException(408,detail='符号计算超过 12 秒，请简化表达式或矩阵')
-    except HTTPException:raise
-    except Exception as exc:raise HTTPException(503,detail=f'符号计算进程暂时异常，请重试：{type(exc).__name__}') from exc
-    finally:
-        if p is not None:
-            if p.is_alive():p.terminate()
-            p.join(timeout=1)
-        if q is not None:q.close()
+    cache_key = (kind, json.dumps(payload, sort_keys=True, ensure_ascii=False))
+    with _CACHE_LOCK:
+        cached = _RESULT_CACHE.get(cache_key)
+        if cached is not None:
+            _RESULT_CACHE.move_to_end(cache_key)
+            return copy.deepcopy(cached)
+
+    with _WORKER_LOCK:
+        try:
+            req_q, res_q = _ensure_warm_worker()
+            req_q.put((kind, payload))
+            value = res_q.get(timeout=12)
+        except Empty:
+            _shutdown_worker()
+            raise HTTPException(408, detail='符号计算超过 12 秒，请简化表达式或矩阵')
+        except HTTPException:
+            raise
+        except Exception as exc:
+            _shutdown_worker()
+            raise HTTPException(503, detail=f'符号计算进程暂时异常，请重试：{type(exc).__name__}') from exc
+
+    if 'error' in value:
+        raise HTTPException(400, detail=value['error'])
+    result = value['result']
+    with _CACHE_LOCK:
+        _RESULT_CACHE[cache_key] = copy.deepcopy(result)
+        _RESULT_CACHE.move_to_end(cache_key)
+        while len(_RESULT_CACHE) > _CACHE_MAX:
+            _RESULT_CACHE.popitem(last=False)
+    return result
 
 
 @router.post('/calculus')

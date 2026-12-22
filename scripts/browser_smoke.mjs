@@ -99,8 +99,12 @@ try {
   await page.waitForFunction(() => document.querySelector('#labStatus')?.textContent.includes('已更新'), null, { timeout: 20000 });
   if (!(await page.locator('#labResult').textContent()).includes('双侧导数 = 2')) throw new Error('symbolic derivative missing');
   if (await page.locator('#labFunction option').count() !== 31) throw new Error('common function catalog incomplete');
+  if (!(await page.locator('#labScenarios .lab-scenario-chip').count())) throw new Error('curated math lab scenarios missing');
+  if (!(await page.locator('#labAnimBar [data-lab-play]').isVisible())) throw new Error('derivative animation bar missing');
+  if (!(await page.locator('#labSaveNote').isVisible())) throw new Error('save experiment to note button missing');
   await page.getByRole('button', { name: '高等代数', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#labMatrixResults')?.textContent.includes('Cayley'), null, { timeout: 20000 });
+  if (!(await page.locator('#labMorphRange').isVisible())) throw new Error('matrix I->A morph slider missing for 2x2 matrix');
   if (!(await page.locator('#labMatrixResults').textContent()).includes('实数域可对角化：是')) throw new Error('symmetric matrix results missing');
   if (await page.locator('#labMatrixResults details[open] tbody tr').count() !== 3) throw new Error('principal minors incomplete');
   await page.locator('#labMatrixPreset').selectOption('rotation');
