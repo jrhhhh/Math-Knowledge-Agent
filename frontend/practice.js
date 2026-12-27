@@ -1,6 +1,8 @@
 /* Reviewed attempts retain their drafts; machine analysis never grants correctness. */
 (() => {
   let parentId = null;
+  let currentProblem = null;
+  let attemptInputMode = 'natural_language';
   let previewTimer = 0;
   let retestTimer = 0;
   let retestStartedAt = 0;
@@ -226,7 +228,119 @@
     `;
   }
 
+  function setProblem(problem) {
+    currentProblem = problem || null;
+    const locked = Boolean(currentProblem?.formal_status === 'locked' && currentProblem?.formal_statement);
+    let modeBar = $('practiceLeanModeBar');
+    let leanToolsWrap = $('practiceLeanToolsWrap');
+    let dryResultEl = $('practiceLeanDryResult');
+    if (practiceForm && !modeBar) {
+      modeBar = document.createElement('div');
+      modeBar.id = 'practiceLeanModeBar';
+      modeBar.className = 'practice-lean-mode-bar';
+      modeBar.innerHTML = `<div role="group" aria-label="作答证明形式">
+        <button type="button" data-p-mode="natural_language" aria-pressed="true">自然语言证明</button>
+        <button type="button" data-p-mode="lean" aria-pressed="false">直接 Lean 4 证明</button>
+      </div><small>已锁定 Lean 4 签名：支持分步形式化 Review</small>`;
+      practiceForm.insertBefore(modeBar, practiceForm.firstChild);
+
+      leanToolsWrap = document.createElement('div');
+      leanToolsWrap.id = 'practiceLeanToolsWrap';
+      leanToolsWrap.className = 'practice-lean-tools';
+      leanToolsWrap.hidden = true;
+      leanToolsWrap.innerHTML = `
+        <div id="practiceLeanToolbar" class="lean-toolbar tex2jax_ignore" role="toolbar" aria-label="作答 Lean 4 快捷符号与策略"></div>
+        <div class="practice-lean-quick-actions">
+          <button type="button" id="practiceLeanSkeletonBtn">生成骨架</button>
+          <button type="button" id="practiceLeanDryRun">即时 Lean 预检（不记作答）</button>
+        </div>
+        <div id="practiceLeanInfoviewHost"></div>
+        <div id="practiceMathlibSearchHost"></div>
+      `;
+      modeBar.insertAdjacentElement('afterend', leanToolsWrap);
+      window.mountLeanToolbar?.($('practiceLeanToolbar'), practiceAnswer);
+      window.LeanStudio?.mountLiveInfoview?.({
+        host: $('practiceLeanInfoviewHost'),
+        textarea: practiceAnswer,
+        getSignature: () => currentProblem?.formal_statement || '',
+        getImports: () => currentProblem?.formal_imports || '',
+      });
+      window.LeanStudio?.mountMathlibSearch?.({
+        host: $('practiceMathlibSearchHost'),
+        textarea: practiceAnswer,
+        getImportsEl: () => $('practiceFormalImports'),
+      });
+
+      dryResultEl = document.createElement('div');
+      dryResultEl.id = 'practiceLeanDryResult';
+      dryResultEl.hidden = true;
+      practiceForm.insertAdjacentElement('afterend', dryResultEl);
+
+      $('practiceLeanSkeletonBtn')?.addEventListener('click', async () => {
+        if (!currentProblem?.formal_statement) return;
+        try {
+          const data = await request('/ai/tools/lean-skeleton', 'POST', {
+            formal_statement: currentProblem.formal_statement,
+            imports: currentProblem.formal_imports || '',
+          });
+          if (practiceAnswer) {
+            practiceAnswer.value = data.skeleton || '';
+            practiceAnswer.focus();
+          }
+          $('practiceStatus').textContent = `已填入分步骨架：${(data.tips_zh || []).join(' ')}`;
+        } catch (err) {
+          $('practiceStatus').textContent = err.message;
+        }
+      });
+
+      $('practiceLeanDryRun')?.addEventListener('click', async (ev) => {
+        if (!currentProblem?.formal_statement) return;
+        const proof = practiceAnswer?.value.trim();
+        if (!proof) { $('practiceStatus').textContent = '请先输入 Lean 4 证明体。'; return; }
+        const btn = ev.currentTarget;
+        btn.disabled = true;
+        btn.textContent = '预检中…';
+        try {
+          const data = await request('/ai/tools/lean-review', 'POST', {
+            question: currentProblem.content,
+            formal_statement: currentProblem.formal_statement,
+            formal_theorem_name: currentProblem.formal_theorem_name,
+            formal_imports: currentProblem.formal_imports || '',
+            proof,
+            mode: 'lean',
+          });
+          dryResultEl.hidden = false;
+          dryResultEl.innerHTML = window.renderLeanReviewCard ? window.renderLeanReviewCard(data) : '';
+          $('practiceStatus').textContent = data.summary_zh || '预检完成（未记录为正式作答）。';
+        } catch (err) {
+          $('practiceStatus').textContent = err.message;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '即时 Lean 预检（不记作答）';
+        }
+      });
+
+      modeBar.querySelectorAll('[data-p-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          attemptInputMode = btn.dataset.pMode;
+          modeBar.querySelectorAll('[data-p-mode]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+          if (leanToolsWrap) leanToolsWrap.hidden = !(locked && attemptInputMode === 'lean');
+          if (dryResultEl && attemptInputMode !== 'lean') dryResultEl.hidden = true;
+          if (practiceAnswer) {
+            practiceAnswer.placeholder = attemptInputMode === 'lean'
+              ? '直接填写 Lean 4 证明体（不含 theorem 头部，例如 intro h / have h1 : ... := by ...）'
+              : '分步写下已知条件、关键依据与推导过程…';
+          }
+        });
+      });
+    }
+    if (modeBar) modeBar.hidden = !locked;
+    if (leanToolsWrap) leanToolsWrap.hidden = !(locked && attemptInputMode === 'lean');
+    if (dryResultEl && !locked) dryResultEl.hidden = true;
+  }
+
   function render(items) {
+    const isLocked = Boolean(currentProblem?.formal_status === 'locked' && currentProblem?.formal_statement);
     $('practiceHistory').innerHTML = items.length
       ? items.map((item) => `
         <article class="practice-attempt ${statusClass[item.correctness] || 'is-unverified'}" data-attempt="${item.id}">
@@ -237,8 +351,11 @@
           <div class="attempt-draft">${typeof renderChatMarkdown === 'function' ? renderChatMarkdown(item.answer) : escapeHtml(item.answer)}</div>
           ${item.first_error_step ? `<p class="attempt-error">首错定位：第 ${item.first_error_step} 步 · ${escapeHtml(errors[item.error_type] || '推理需修改')}</p>` : ''}
           <p class="attempt-feedback">${escapeHtml(item.feedback || '尚无人工审核反馈。可先点击“辅助检查”定位步骤，再由审核者人工确认。')}</p>
+          ${item.lean_review ? (window.LeanStudio?.computeLeanStepDiff?.(item, items) || '') : ''}
+          ${item.lean_review && window.renderLeanReviewCard ? window.renderLeanReviewCard(item.lean_review, '', { attemptId: item.id }) : ''}
           ${analysisMarkup(item.analysis)}
           <div class="attempt-actions">
+            ${isLocked ? '<button type="button" class="tb-primary-btn" data-attempt-lean>Lean 分步形式化 Review</button>' : ''}
             <button type="button" data-attempt-analyze>辅助检查</button>
             <button type="button" data-attempt-revise>修订重交</button>
             ${item.correctness !== 'unverified' ? '<button type="button" data-attempt-next>下一步练习 →</button>' : ''}
@@ -292,6 +409,58 @@
           $('practiceStatus').textContent = '已将辅助检查草稿填入审核表单，请人工确认正确性后点击“保存人工审核”。';
         };
       }
+
+      card.querySelector('[data-adopt-lean-review]')?.addEventListener('click', () => {
+        const lr = item.lean_review;
+        if (!lr) return;
+        const reviewDetails = card.querySelector('.attempt-review');
+        if (reviewDetails) reviewDetails.open = true;
+        if (lr.first_failed_step) {
+          card.querySelector('[data-review-step]').value = String(lr.first_failed_step);
+        }
+        const firstDiag = (lr.diagnoses_zh || [])[0];
+        if (firstDiag?.category === 'arithmetic_counterexample') {
+          card.querySelector('[data-review-error]').value = 'missing_assumption';
+        } else if (firstDiag?.category === 'unsolved_goal') {
+          card.querySelector('[data-review-error]').value = 'incomplete';
+        }
+        const fb = firstDiag?.summary_zh || lr.summary_zh || '';
+        if (fb && !card.querySelector('[data-review-feedback]').value.trim()) {
+          card.querySelector('[data-review-feedback]').value = `[Lean 诊断] ${fb}`;
+        }
+        card.querySelector('[data-review-correctness]').focus();
+        $('practiceStatus').textContent = '已将 Lean 首错定位填入审核草稿，请人工核对后保存。';
+      });
+
+      card.querySelector('[data-adopt-lean-verified]')?.addEventListener('click', () => {
+        const reviewDetails = card.querySelector('.attempt-review');
+        if (reviewDetails) reviewDetails.open = true;
+        card.querySelector('[data-review-correctness]').value = 'correct';
+        if (!card.querySelector('[data-review-feedback]').value.trim()) {
+          card.querySelector('[data-review-feedback]').value = '已人工核对 Lean 4 形式化转译与原自然语言证明忠实一致，且通过标准公理审计。';
+        }
+        card.querySelector('[data-review-submit]').focus();
+        $('practiceStatus').textContent = '已预填“审核：正确”，请确认后点击“保存人工审核”。';
+      });
+
+      card.querySelector('[data-attempt-lean]')?.addEventListener('click', async (event) => {
+        const btn = event.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Lean 校验中…';
+        try {
+          const result = await request(`/problems/attempts/${item.id}/lean-review`, 'POST', {
+            mode: attemptInputMode === 'lean' ? 'lean' : 'auto',
+            auto_confirm_direct_lean: attemptInputMode === 'lean',
+          });
+          await loadPracticeProblem();
+          window.MathReview?.load();
+          $('practiceStatus').textContent = result.lean_review?.summary_zh || 'Lean 分步形式化 Review 已保存。';
+        } catch (error) {
+          $('practiceStatus').textContent = error.message;
+          btn.disabled = false;
+          btn.textContent = 'Lean 分步形式化 Review';
+        }
+      });
 
       card.querySelector('[data-attempt-analyze]').onclick = async (event) => {
         event.target.disabled = true;
@@ -358,6 +527,7 @@
 
   window.MathPractice = {
     render,
+    setProblem,
     clearRevision,
     startRetest,
     stopRetest,

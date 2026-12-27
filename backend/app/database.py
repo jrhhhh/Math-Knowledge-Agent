@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 
 
@@ -32,6 +32,26 @@ engine = create_engine(
         "check_same_thread": False
     }
 )
+
+
+def configure_sqlite_connection(dbapi_connection, _connection_record=None):
+    """Apply safe concurrency PRAGMAs for SQLite connections."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        db_list = cursor.execute("PRAGMA database_list").fetchall()
+        is_file_db = any(row[1] == "main" and row[2] for row in db_list)
+        if is_file_db:
+            cursor.execute("PRAGMA journal_mode=WAL")
+        if os.getenv("MATH_AGENT_SQLITE_FOREIGN_KEYS") == "1":
+            cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
+event.listen(engine, "connect", configure_sqlite_connection)
 
 
 SessionLocal = sessionmaker(

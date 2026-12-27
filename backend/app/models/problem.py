@@ -38,6 +38,31 @@ class Problem(Base):
     )
 
 
+    formal_statement = Column(
+        Text,
+        nullable=True
+    )
+
+
+    formal_theorem_name = Column(
+        String(120),
+        nullable=True
+    )
+
+
+    formal_imports = Column(
+        Text,
+        nullable=True
+    )
+
+
+    formal_status = Column(
+        String(24),
+        nullable=False,
+        default="none"
+    )
+
+
     created_at = Column(
         DateTime,
         default=utcnow_naive

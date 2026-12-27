@@ -17,7 +17,9 @@ ALLOWED_ACTIONS = {
     "symbolic_math",
     "polynomial_identity",
     "counterexample_search",
+    "counterexample_catalog",
     "lean_check",
+    "lean_review",
     "draft_proof",
     "review_proof",
     "revise_answer",
@@ -117,6 +119,16 @@ _SYMBOLIC_OPS = {
     "ode",
     "solve_equation",
     "equation",
+    "multivariate_analysis",
+    "gradient",
+    "hessian",
+    "convexity",
+    "lagrange_kkt",
+    "lagrange",
+    "kkt",
+    "check_equivalence",
+    "equivalence",
+    "step_equivalence",
 }
 _CN_ORDER_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
 
@@ -262,7 +274,100 @@ def extract_symbolic_request(question: str, parameters: dict | None = None) -> d
         if "=" in eq or "x" in eq:
             return {"operation": "solve_equation", "equation": eq}
 
+    # 9. Multivariate analysis: 求梯度/海森/Hessian/驻点 x^2 + y^2
+    if any(word in core_text for word in ("梯度", "海森", "Hessian", "hessian", "驻点")):
+        mv_match = re.search(r"(?:求|计算|分析)?\s*(?:梯度|海森矩阵?|Hessian|hessian|驻点)(?:和|与|及|,|、|\s)*(?:海森矩阵?|Hessian|hessian|驻点|正定性|凸性)*\s*[:：]?\s*([A-Za-z0-9_+\-*/^().\s]+)$", core_text)
+        if mv_match:
+            expr_raw = _parse_calculus_expression(mv_match.group(1))
+            if expr_raw:
+                return {"operation": "multivariate_analysis", "expression": expr_raw}
+
+    # 10. Lagrange / KKT: 拉格朗日 x^2 + y^2 约束 x + y = 1
+    if any(word in core_text for word in ("拉格朗日", "KKT", "kkt")):
+        lag_match = re.search(r"(?:拉格朗日|KKT)\s*[:：]?\s*(.+?)\s*(?:约束|s\.t\.|subject to)\s*[:：]?\s*(.+)$", core_text, re.IGNORECASE)
+        if lag_match:
+            obj_raw = _parse_calculus_expression(lag_match.group(1))
+            constraints = [c.strip() for c in re.split(r"[，,;；]", lag_match.group(2)) if c.strip()]
+            if obj_raw and constraints:
+                return {"operation": "lagrange_kkt", "expression": obj_raw, "constraints": constraints[:2]}
+
+    # 11. Step equivalence: 检查等价 sin(x)^2 + cos(x)^2 与 1
+    equiv_match = re.search(r"(?:检查|验证|判断)?\s*等价\s*[:：]?\s*(.+?)\s*(?:与|和|==|=)\s*(.+)$", core_text)
+    if equiv_match:
+        left_raw, right_raw = equiv_match.group(1).strip(), equiv_match.group(2).strip()
+        if left_raw and right_raw:
+            return {"operation": "check_equivalence", "left": left_raw, "right": right_raw}
+
     return None
+
+
+def extract_proof_substep_checks(question: str) -> list[dict]:
+    """Extract embedded verifiable SymPy sub-steps even when the prompt asks for a proof."""
+    text = str(question or "")
+    checks: list[dict] = []
+    literals = _extract_json_brackets(text)
+    mat = next((item for item in literals if item and all(isinstance(r, list) for r in item)), None)
+    if mat is not None:
+        checks.append({"operation": "matrix_analysis", "matrix": mat})
+    # Check gradient/Hessian expressions embedded inside proof prompts
+    mv = re.search(r"(?:梯度|Hessian|海森|凸性|鞍点)[^=:：]{0,12}[=:：]?\s*f\([xytuz,\s]+\)\s*=\s*([A-Za-z0-9_+\-*/^().\s]+?)(?:[，,;；。]|$)", text)
+    if mv:
+        checks.append({"operation": "multivariate_analysis", "expression": mv.group(1).strip()})
+    eq = re.search(r"\(([^()]{2,80})\)\s*=\s*([^，,;；。?？]{2,80})", text)
+    if eq and any(op in eq.group(1) for op in ("+", "-", "*", "^")) and any(ch in eq.group(1) for ch in "xytuz"):
+        checks.append({"operation": "check_equivalence", "left": eq.group(1).strip(), "right": eq.group(2).strip()})
+    return checks[:3]
+
+
+def plan_hybrid_action(
+    question: str,
+    *,
+    evidence: list[dict] | None = None,
+    iterations: int = 0,
+    parameters: dict | None = None,
+    llm_caller=None,
+) -> dict:
+    """Deterministic-first planner with optional allowlisted LLM override for ambiguous prompts."""
+    deterministic = plan_next_action(question, evidence=evidence, iterations=iterations, parameters=parameters)
+    if llm_caller is None or deterministic["action"] not in {"retrieve_knowledge", "request_clarification"}:
+        return {**deterministic, "planner_source": "deterministic"}
+    try:
+        raw = llm_caller(
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "你是受控数学智能体规划器，只能在白名单动作中选择下一步。"
+                        f"允许动作：{sorted(ALLOWED_ACTIONS)}。"
+                        '只输出 JSON：{"action":"动作名","reason":"理由","parameters":{}}'
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"问题：{question}\n已有证据条数：{len(evidence or [])}\n确定性候选：{deterministic['action']}",
+                },
+            ],
+            max_retries=1,
+            max_tokens=400,
+            timeout=15.0,
+            response_format={"type": "json_object"},
+        )
+        proposal = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(proposal, dict):
+            return {**deterministic, "planner_source": "deterministic_fallback"}
+        action = str(proposal.get("action") or "")
+        params = proposal.get("parameters")
+        if action not in ALLOWED_ACTIONS or not isinstance(params, dict):
+            return {**deterministic, "planner_source": "deterministic_fallback"}
+        return {
+            **deterministic,
+            "action": action,
+            "reason": str(proposal.get("reason") or deterministic["reason"]),
+            "parameters": params,
+            "planner_source": "hybrid_llm",
+        }
+    except Exception:
+        return {**deterministic, "planner_source": "deterministic_fallback"}
 
 
 def plan_next_action(

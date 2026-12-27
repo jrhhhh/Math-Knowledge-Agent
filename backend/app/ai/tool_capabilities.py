@@ -18,9 +18,20 @@ def _command_status(command: str, version_args: list[str] | None = None) -> dict
 
 
 def capability_snapshot() -> dict:
+    from app.ai.lean_check import LOCKED_LEAN_TEMPLATES, resolve_lean_workspace
+    from app.ai.lean_lsp import lsp_status_snapshot
+
+    index_stats = {"ready": False, "count": 0}
+    try:
+        from app.ai.mathlib_index import mathlib_index_stats
+        index_stats = mathlib_index_stats()
+    except Exception:
+        pass
+
     python_tools = {name: {"available": importlib.util.find_spec(name) is not None} for name in ("sympy", "osqp", "cvxpy")}
     commands = {"lean": _command_status("lean"), "sage": _command_status("sage")}
     sympy_available = python_tools["sympy"]["available"]
+    workspace, auto_discovered = resolve_lean_workspace()
     return {
         "tools": {**python_tools, **commands},
         "bounded_sympy": {
@@ -35,8 +46,22 @@ def capability_snapshot() -> dict:
                 "solve_linear_system",
                 "solve_ode",
                 "solve_equation",
+                "multivariate_analysis",
+                "lagrange_kkt",
+                "check_equivalence",
             ] if sympy_available else [],
         },
-        "formal_verification": {"lean": commands["lean"], "sage": commands["sage"]},
+        "formal_verification": {
+            "lean": commands["lean"],
+            "sage": commands["sage"],
+            "locked_signature_review": True,
+            "template_count": len(LOCKED_LEAN_TEMPLATES),
+            "mathlib_workspace_configured": workspace is not None,
+            "mathlib_auto_discovered": bool(workspace is not None and auto_discovered),
+            "mathlib_workspace_path": str(workspace) if workspace is not None else None,
+            "mathlib_index_ready": bool(index_stats.get("ready")),
+            "mathlib_index_count": int(index_stats.get("count") or 0),
+            **lsp_status_snapshot(),
+        },
         "disclaimer": "available 表示运行时探测到工具，不表示任意数学结论已经验证。",
     }

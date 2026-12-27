@@ -23,3 +23,4 @@ class ProblemAttempt(Base):
     parent_attempt_id = Column(Integer, ForeignKey("problem_attempts.id"), nullable=True)
     first_error_step = Column(Integer, nullable=True)
     analysis_json = Column(Text, nullable=True)
+    lean_review_json = Column(Text, nullable=True)

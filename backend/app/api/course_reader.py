@@ -23,6 +23,9 @@ from app.models.knowledge_source import KnowledgeDocument, KnowledgeChunk
 from app.models.course_reading import CourseReadingState, CourseConversation, CourseMessage, CourseExerciseDraft
 from app.models.study_note import StudyNote
 from app.models.problem import Problem
+import base64
+from app.models.chunk_revision import ChunkRevision
+from app.ai.analyzer import VisionNotConfiguredError, call_vision_model
 from app.models.problem_source import ProblemSource
 
 router = APIRouter(prefix='/course-reader', tags=['Textbook Companion'])
@@ -798,3 +801,219 @@ def generate_reading_graph(document_id: int, conversation_id: int, db: Session =
         evidence.excerpt = origin.content[:600] if matches else '模型根据教材讨论推断；原页和讨论供核对，尚未验证该节点或关系。'
     db.commit()
     return graph_candidate_response(db.get(GraphCandidate, result['candidate_id']), graph, '教材讨论已生成候选图谱；请核对出处后校验并保存。', db)
+
+
+_IMAGE_DATA_URL_RE = re.compile(r'^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$')
+_MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
+
+class VisualAssistRequest(BaseModel):
+    page: StrictInt = Field(ge=1)
+    image_data_url: str = Field(min_length=20)
+    mode: Literal['explain', 'ocr_latex'] = 'explain'
+    question: str = Field(default='', max_length=2000)
+    conversation_id: StrictInt | None = None
+    bbox: dict | None = None
+
+
+class ApplyOcrRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=100000)
+    mode: Literal['append', 'replace'] = 'append'
+    reason: str = Field(default='视觉框选公式 OCR 回填', max_length=240)
+
+
+def _validate_image_data_url(data_url: str) -> str:
+    match = _IMAGE_DATA_URL_RE.match((data_url or '').strip())
+    if not match:
+        raise HTTPException(422, detail='图片格式仅支持 PNG / JPEG / WebP 的 base64 Data URL。')
+    mime, b64_body = match.group(1), re.sub(r'\s+', '', match.group(2))
+    try:
+        raw = base64.b64decode(b64_body, validate=True)
+    except Exception as exc:
+        raise HTTPException(422, detail='图片 base64 数据无效。') from exc
+    if not raw or len(raw) > _MAX_IMAGE_BYTES:
+        raise HTTPException(422, detail='框选图片大小须在 1 字节至 4 MB 之间。')
+    return f'data:{mime};base64,{b64_body}'
+
+
+@router.post('/books/{document_id}/visual-assist')
+def visual_assist(document_id: int, payload: VisualAssistRequest, db: Session = Depends(get_db)):
+    book = book_or_404(document_id, db)
+    total = page_count(document_id, db)
+    if payload.page > total:
+        raise HTTPException(422, detail='页码超出教材范围')
+    normalized_url = _validate_image_data_url(payload.image_data_url)
+
+    mime_match = _IMAGE_DATA_URL_RE.match(normalized_url)
+    b64_data = re.sub(r'\s+', '', mime_match.group(2)) if mime_match else ''
+    raw_bytes = base64.b64decode(b64_data) if b64_data else b''
+
+    if payload.mode == 'ocr_latex':
+        system_prompt = (
+            '你是精确的数学公式与教材排版 OCR 助手。请将图片中的文字与数学公式准确转录为 Markdown + LaTeX。'
+            '行内公式使用 \\( ... \\)，独立公式使用 \\[ ... \\]。不要编造看不清的符号；模糊位置用 [?] 标出。'
+        )
+        user_prompt = f'教材《{book.title}》第 {payload.page} 页框选区域。请直接输出转录后的文本与 LaTeX。'
+    else:
+        system_prompt = (
+            '你是严谨的数学教材视觉伴读助手。请结合原页框选图像回答用户问题，明确指出图像中的几何结构、符号或公式关系。'
+            '公式使用 \\( ... \\) 或 \\[ ... \\]。若图片某处模糊，请明确说明并提示对照原页。'
+        )
+        user_prompt = (
+            f'教材《{book.title}》（{book.course}）第 {payload.page} 页框选区域。\n'
+            f'问题：{payload.question.strip() or "请解释这段图像/公式的数学含义、前提条件与关键细节。"}'
+        )
+
+    messages = [
+        {'role': 'system', 'content': system_prompt},
+        {
+            'role': 'user',
+            'content': [
+                {'type': 'text', 'text': user_prompt},
+                {'type': 'image_url', 'image_url': {'url': normalized_url}},
+            ],
+        },
+    ]
+    engine_used = 'remote_vision'
+    extra_warning = ''
+    output = ''
+
+    try:
+        output = call_vision_model(messages, max_tokens=2000, timeout=45.0)
+    except VisionNotConfiguredError as exc:
+        from app.ai.local_vision import call_ollama_vision, detect_ollama_vision_model, run_local_ocr_extract
+
+        ollama_model = detect_ollama_vision_model()
+        if ollama_model:
+            try:
+                output, used_model = call_ollama_vision(b64_data, system_prompt, user_prompt, model=ollama_model, timeout=45.0)
+                engine_used = 'ollama_vision'
+                extra_warning = f'由本机 Ollama 视觉模型（{used_model}）识别，请对照原页核对。'
+            except Exception:
+                output = ''
+
+        if not output:
+            ocr_res = run_local_ocr_extract(raw_bytes)
+            if ocr_res.get('empty'):
+                raise HTTPException(503, detail=str(exc)) from exc
+            if payload.mode == 'ocr_latex':
+                return {
+                    'mode': 'ocr_latex',
+                    'page': payload.page,
+                    'latex': ocr_res['latex'],
+                    'plain_text': ocr_res['plain_text'],
+                    'engine': ocr_res['engine'],
+                    'engines_used': ocr_res['engines_used'],
+                    'warning': f"由免配本地引擎（{ocr_res['engine']}）识别，请对照原页核对后再回填教材校对文本。",
+                    'visual_verified': True,
+                }
+            # mode == 'explain': bridge local OCR text/formula into existing DeepSeek text model
+            extracted = ocr_res['latex']
+            explain_prompt = (
+                f'教材《{book.title}》（{book.course}）第 {payload.page} 页框选区域。'
+                f'以下内容由本地免配 OCR（{ocr_res["engine"]}）自动提取，可能含少量识别偏差：\n'
+                f'```\n{extracted[:4000]}\n```\n\n'
+                f'用户问题：{payload.question.strip() or "请解释这段公式/定理的数学含义、前提条件与关键细节。"}\n'
+                '公式使用 \\( ... \\) 或 \\[ ... \\]。若内容明显不完整或涉及纯几何图形，请提示核对原页。'
+            )
+            try:
+                output = call_deepseek(
+                    messages=[
+                        {'role': 'system', 'content': '你是严谨的数学教材伴读助手。基于 OCR 提取的文本/公式进行讲解，标注潜在识别偏差。'},
+                        {'role': 'user', 'content': explain_prompt},
+                    ],
+                    max_retries=1,
+                    max_tokens=1600,
+                    timeout=35.0,
+                    extra_body={'thinking': {'type': 'disabled'}},
+                )
+                engine_used = f"{ocr_res['engine']}_deepseek"
+                extra_warning = '由本地 OCR 提取文本/公式后交由 DeepSeek 讲解；若框选区域含纯几何图形/曲线方向，请对照原页核对。'
+            except Exception as llm_exc:
+                output = f'本地 OCR 已提取以下内容（讲解模型暂不可用：{llm_exc}）：\n\n{extracted}'
+                engine_used = 'local_ocr_only'
+                extra_warning = '仅完成本地 OCR 提取，未完成模型讲解。'
+    except Exception as exc:
+        raise HTTPException(502, detail=f'视觉模型调用失败：{exc}') from exc
+
+    if payload.mode == 'ocr_latex':
+        return {
+            'mode': 'ocr_latex',
+            'page': payload.page,
+            'latex': output.strip(),
+            'plain_text': output.strip(),
+            'engine': engine_used,
+            'warning': extra_warning or '视觉 OCR 结果请对照原页核对后再回填教材校对文本。',
+            'visual_verified': True,
+        }
+
+    saved_message = None
+    if payload.conversation_id is not None:
+        conversation_or_404(document_id, payload.conversation_id, db)
+        req_id = f'vis-{uuid4().hex[:12]}'
+        ctx = {
+            'mode': 'visual_crop',
+            'start': payload.page,
+            'end': payload.page,
+            'page': payload.page,
+            'bbox': payload.bbox,
+            'engine': engine_used,
+            'visual_verified': True,
+        }
+        q_text = payload.question.strip() or f'（第 {payload.page} 页框选图像/公式解读）'
+        db.add(CourseMessage(conversation_id=payload.conversation_id, role='user', content=q_text, status='completed', context_json=json.dumps(ctx, ensure_ascii=False), request_id=req_id))
+        assistant_msg = CourseMessage(conversation_id=payload.conversation_id, role='assistant', content=output.strip(), status='completed', context_json=json.dumps(ctx, ensure_ascii=False), request_id=req_id)
+        db.add(assistant_msg)
+        db.commit()
+        db.refresh(assistant_msg)
+        saved_message = message_response(assistant_msg)
+
+    return {
+        'mode': 'explain',
+        'page': payload.page,
+        'answer': output.strip(),
+        'engine': engine_used,
+        'warning': extra_warning or None,
+        'visual_verified': True,
+        'message': saved_message,
+    }
+
+
+@router.post('/books/{document_id}/pages/{page}/apply-ocr')
+def apply_ocr_to_page(document_id: int, page: int, payload: ApplyOcrRequest, db: Session = Depends(get_db)):
+    book_or_404(document_id, db)
+    if page < 1 or page > page_count(document_id, db):
+        raise HTTPException(422, detail='页码超出教材范围')
+    chunk = (
+        db.query(KnowledgeChunk)
+        .filter(KnowledgeChunk.document_id == document_id, KnowledgeChunk.page_start <= page, KnowledgeChunk.page_end >= page)
+        .order_by(KnowledgeChunk.id.asc())
+        .first()
+    )
+    if not chunk:
+        raise HTTPException(404, detail='未找到该页对应的教材片段')
+    incoming = payload.content.strip()
+    if payload.mode == 'replace':
+        new_content = incoming
+    else:
+        new_content = f'{chunk.content.rstrip()}\n\n{incoming}' if (chunk.content or '').strip() else incoming
+    chunk.content = new_content
+    chunk.review_status = 'unreviewed'
+    db.add(ChunkRevision(
+        chunk_id=chunk.id,
+        content=new_content,
+        heading=chunk.heading,
+        review_status='unreviewed',
+        reason=payload.reason.strip() or '视觉框选公式 OCR 回填',
+    ))
+    db.commit()
+    db.refresh(chunk)
+    return {
+        'chunk_id': chunk.id,
+        'document_id': document_id,
+        'page': page,
+        'mode': payload.mode,
+        'review_status': chunk.review_status,
+        'content_length': len(chunk.content),
+        'message': '已回填至本页校对文本并保留可回滚修订记录。',
+    }

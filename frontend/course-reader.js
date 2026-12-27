@@ -1302,3 +1302,201 @@ $('crGraph').onclick = async () => {
     graphBusy = false; busy(false); $('crCancel').hidden = true; $('crGraph').textContent = '生成图谱';
   }
 };
+
+// ---------------------------------------------------------------------------
+// PDF Region Crop → Vision Companion & LaTeX OCR Backfill
+// ---------------------------------------------------------------------------
+let cropActive = false;
+let cropState = null; // { dataUrl, page, bbox }
+let cropOverlay = null;
+let cropRectEl = null;
+
+function setCropMode(enabled) {
+  cropActive = Boolean(enabled);
+  const btn = $('crCropToggle');
+  if (btn) btn.setAttribute('aria-pressed', String(cropActive));
+  const wrap = $('crPdfContainer')?.parentElement;
+  if (!wrap) return;
+  if (!cropOverlay) {
+    cropOverlay = document.createElement('div');
+    cropOverlay.id = 'crCropOverlay';
+    cropOverlay.className = 'cr-crop-overlay';
+    cropRectEl = document.createElement('div');
+    cropRectEl.className = 'cr-crop-rect';
+    cropOverlay.appendChild(cropRectEl);
+    wrap.appendChild(cropOverlay);
+
+    let dragStart = null;
+    cropOverlay.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      const rect = cropOverlay.getBoundingClientRect();
+      dragStart = { x: ev.clientX - rect.left, y: ev.clientY - rect.top, clientX: ev.clientX, clientY: ev.clientY };
+      cropRectEl.hidden = false;
+      Object.assign(cropRectEl.style, { left: `${dragStart.x}px`, top: `${dragStart.y}px`, width: '0px', height: '0px' });
+      cropOverlay.setPointerCapture?.(ev.pointerId);
+      ev.preventDefault();
+    });
+    cropOverlay.addEventListener('pointermove', (ev) => {
+      if (!dragStart) return;
+      const rect = cropOverlay.getBoundingClientRect();
+      const cx = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
+      const cy = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
+      const left = Math.min(dragStart.x, cx);
+      const top = Math.min(dragStart.y, cy);
+      Object.assign(cropRectEl.style, { left: `${left}px`, top: `${top}px`, width: `${Math.abs(cx - dragStart.x)}px`, height: `${Math.abs(cy - dragStart.y)}px` });
+    });
+    const finishCrop = (ev) => {
+      if (!dragStart) return;
+      const box = cropRectEl.getBoundingClientRect();
+      dragStart = null;
+      cropRectEl.hidden = true;
+      if (box.width < 12 || box.height < 12) return;
+      capturePdfCrop(box);
+      setCropMode(false);
+    };
+    cropOverlay.addEventListener('pointerup', finishCrop);
+    cropOverlay.addEventListener('pointercancel', finishCrop);
+  }
+  cropOverlay.hidden = !cropActive;
+  wrap.classList.toggle('is-cropping', cropActive);
+}
+
+function capturePdfCrop(selRect) {
+  const canvases = [...document.querySelectorAll('#crPdfViewer .page canvas')];
+  let best = null;
+  let bestArea = 0;
+  for (const c of canvases) {
+    const r = c.getBoundingClientRect();
+    const ox = Math.max(0, Math.min(selRect.right, r.right) - Math.max(selRect.left, r.left));
+    const oy = Math.max(0, Math.min(selRect.bottom, r.bottom) - Math.max(selRect.top, r.top));
+    const area = ox * oy;
+    if (area > bestArea) { bestArea = area; best = { canvas: c, rect: r }; }
+  }
+  if (!best) { $('crChatStatus').textContent = '未命中 PDF 画布区域，请重新框选。'; return; }
+  const { canvas, rect } = best;
+  const pageEl = canvas.closest('.page');
+  const pageNum = Number(pageEl?.dataset?.pageNumber || state?.page || 1);
+  const scaleX = canvas.width / Math.max(1, rect.width);
+  const scaleY = canvas.height / Math.max(1, rect.height);
+  const sx = Math.max(0, (Math.max(selRect.left, rect.left) - rect.left) * scaleX);
+  const sy = Math.max(0, (Math.max(selRect.top, rect.top) - rect.top) * scaleY);
+  const sw = Math.min(canvas.width - sx, (Math.min(selRect.right, rect.right) - Math.max(selRect.left, rect.left)) * scaleX);
+  const sh = Math.min(canvas.height - sy, (Math.min(selRect.bottom, rect.bottom) - Math.max(selRect.top, rect.top)) * scaleY);
+  if (sw < 8 || sh < 8) return;
+  const out = document.createElement('canvas');
+  out.width = Math.round(sw);
+  out.height = Math.round(sh);
+  out.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, out.width, out.height);
+  cropState = {
+    dataUrl: out.toDataURL('image/png'),
+    page: pageNum,
+    bbox: { x: Math.round(sx), y: Math.round(sy), w: Math.round(sw), h: Math.round(sh) },
+  };
+  if ($('crCropImg')) $('crCropImg').src = cropState.dataUrl;
+  if ($('crCropMeta')) $('crCropMeta').textContent = `PDF 第 ${pageNum} 页 · ${out.width}×${out.height}px`;
+  if ($('crCropPreview')) $('crCropPreview').hidden = false;
+  setTab('chat');
+  $('crChatStatus').textContent = '已截取框选区域，可点击“看图伴读”或“公式转 LaTeX”。';
+}
+
+function clearCrop() {
+  cropState = null;
+  if ($('crCropPreview')) $('crCropPreview').hidden = true;
+  if ($('crCropImg')) $('crCropImg').removeAttribute('src');
+}
+
+async function runVisualAssist(mode) {
+  if (!cropState || !book) return;
+  const btn = mode === 'ocr_latex' ? $('crCropOcrBtn') : $('crCropExplainBtn');
+  if (btn) btn.disabled = true;
+  $('crChatStatus').textContent = mode === 'ocr_latex' ? '正在识别框选公式为 LaTeX…' : '正在调用视觉模型解读框选内容…';
+  try {
+    const data = await request(`/course-reader/books/${book.id}/visual-assist`, 'POST', {
+      page: cropState.page,
+      image_data_url: cropState.dataUrl,
+      mode,
+      question: $('crQuestion')?.value.trim() || '',
+      conversation_id: mode === 'explain' ? conversation : null,
+      bbox: cropState.bbox,
+    });
+    const engineLabels = {
+      remote_vision: '远程视觉模型',
+      ollama_vision: 'Ollama 本地视觉',
+      local_formula_ocr: '本地公式 OCR',
+      macos_vision_ocr: 'macOS Vision OCR',
+      local_hybrid_ocr: '本地混合 OCR',
+      local_formula_ocr_deepseek: '本地公式 OCR + DeepSeek',
+      macos_vision_ocr_deepseek: 'macOS Vision OCR + DeepSeek',
+      local_hybrid_ocr_deepseek: '本地混合 OCR + DeepSeek',
+      local_ocr_only: '本地 OCR 原文',
+    };
+    const engLabel = engineLabels[data.engine] || data.engine || '';
+    if (mode === 'ocr_latex') {
+      if ($('crOcrText')) $('crOcrText').value = data.latex || '';
+      if ($('crOcrPreview')) {
+        $('crOcrPreview').innerHTML = window.MathMarkdown ? window.MathMarkdown.render(data.latex || '') : escape(data.latex || '');
+        typeset($('crOcrPreview'));
+      }
+      if ($('crOcrResult')) $('crOcrResult').hidden = false;
+      $('crChatStatus').textContent = `${engLabel ? `[${engLabel}] ` : ''}${data.warning || '公式 OCR 识别完成。'}`;
+    } else {
+      if (data.message && conversation) {
+        await loadChat();
+      }
+      if ($('crQuestion')) $('crQuestion').value = '';
+      clearCrop();
+      $('crChatStatus').textContent = `${engLabel ? `[${engLabel}] ` : ''}解读已加入伴读对话。`;
+    }
+  } catch (err) {
+    $('crChatStatus').textContent = err.message;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+$('crCropToggle')?.addEventListener('click', () => setCropMode(!cropActive));
+$('crCropClearBtn')?.addEventListener('click', clearCrop);
+$('crCropExplainBtn')?.addEventListener('click', () => runVisualAssist('explain'));
+$('crCropOcrBtn')?.addEventListener('click', () => runVisualAssist('ocr_latex'));
+$('crOcrClose')?.addEventListener('click', () => { if ($('crOcrResult')) $('crOcrResult').hidden = true; });
+$('crOcrCopyBtn')?.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('crOcrText')?.value || '');
+    $('crChatStatus').textContent = '已复制识别出的 LaTeX 文本。';
+  } catch (_) {}
+});
+$('crOcrToLeanBtn')?.addEventListener('click', () => {
+  const txt = $('crOcrText')?.value.trim() || '';
+  if (!txt) { $('crChatStatus').textContent = '请先执行公式 OCR 获取文本。'; return; }
+  const p = cropState?.page || state?.page || 1;
+  window.LeanStudio?.draftAndCreateLeanProblem?.({
+    title: `${book?.title || '教材'} p${p} 证明题`,
+    content: txt,
+    onCreated: (pid) => window.openPracticeProblemById?.(pid),
+  });
+});
+$('crSelectionToLeanBtn')?.addEventListener('click', () => {
+  const txt = selection?.text?.trim() || '';
+  if (!txt) { $('crChatStatus').textContent = '请先在 PDF 原页选中定理陈述。'; return; }
+  window.LeanStudio?.draftAndCreateLeanProblem?.({
+    title: `${book?.title || '教材'} p${selection.start || state?.page || 1} 定理`,
+    content: txt,
+    onCreated: (pid) => window.openPracticeProblemById?.(pid),
+  });
+});
+$('crOcrApplyBtn')?.addEventListener('click', async () => {
+  if (!book || !$('crOcrText')?.value.trim()) return;
+  const targetPage = cropState?.page || state?.page || 1;
+  try {
+    const data = await request(`/course-reader/books/${book.id}/pages/${targetPage}/apply-ocr`, 'POST', {
+      content: $('crOcrText').value.trim(),
+      mode: 'append',
+      reason: '视觉框选公式 OCR 回填',
+    });
+    $('crChatStatus').textContent = data.message || '已回填至本页校对文本。';
+    if ($('crOcrResult')) $('crOcrResult').hidden = true;
+    clearCrop();
+  } catch (err) {
+    $('crChatStatus').textContent = err.message;
+  }
+});

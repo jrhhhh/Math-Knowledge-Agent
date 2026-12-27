@@ -41,6 +41,7 @@ def attempt_response(attempt: ProblemAttempt) -> dict:
         "parent_attempt_id": attempt.parent_attempt_id,
         "first_error_step": attempt.first_error_step,
         "analysis": json.loads(attempt.analysis_json) if attempt.analysis_json else None,
+        "lean_review": json.loads(attempt.lean_review_json) if attempt.lean_review_json else None,
     }
 
 
@@ -126,6 +127,60 @@ def analyze_attempt(attempt_id: int, db: Session = Depends(get_db)):
     attempt.analysis_json = json.dumps(analysis, ensure_ascii=False)
     db.commit()
     return attempt_response(attempt)
+
+
+@router.post("/attempts/{attempt_id}/lean-review")
+def lean_review_attempt(attempt_id: int, payload: dict | None = None, db: Session = Depends(get_db)):
+    """Run locked-signature step-by-step Lean 4 review on a submitted attempt."""
+    from app.ai.lean_review import run_locked_lean_review
+
+    payload = payload or {}
+    attempt = db.query(ProblemAttempt).filter(ProblemAttempt.id == attempt_id).first()
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="Attempt not found")
+    problem = db.query(Problem).filter(Problem.id == attempt.problem_id).first()
+    if problem is None:
+        raise HTTPException(status_code=404, detail="Problem not found")
+    if (problem.formal_status or "none") != "locked" or not (problem.formal_statement or "").strip():
+        raise HTTPException(status_code=422, detail="该题目尚未锁定 Lean 4 定理签名，请先配置并锁定签名。")
+
+    mode = str(payload.get("mode") or "auto").strip().lower()
+    if mode not in {"auto", "lean", "natural_language"}:
+        raise HTTPException(status_code=422, detail="mode 仅支持 auto、lean 或 natural_language。")
+    auto_confirm = bool(payload.get("auto_confirm_direct_lean"))
+
+    review = run_locked_lean_review(
+        question=problem.content,
+        formal_statement=problem.formal_statement,
+        proof_text=attempt.answer,
+        theorem_name=problem.formal_theorem_name,
+        imports=problem.formal_imports or "",
+        mode=mode,
+    )
+    attempt.lean_review_json = json.dumps(review, ensure_ascii=False)
+
+    learning_update = None
+    # Strictly only direct user-supplied Lean 4 proof passing kernel + standard axioms may auto-confirm.
+    if (
+        auto_confirm
+        and review.get("input_mode") == "lean"
+        and review.get("review_status") == "formally_verified"
+        and review.get("axioms_ok") is True
+    ):
+        attempt.correctness = "correct"
+        attempt.status = "reviewed"
+        attempt.first_error_step = None
+        attempt.error_type = None
+        attempt.feedback = "已通过锁定签名下的 Lean 4 内核与标准公理审计。"
+        attempt.reviewed_at = utcnow_naive()
+        learning_update = update_learning_from_attempt(attempt, db)
+
+    db.commit()
+    db.refresh(attempt)
+    response = attempt_response(attempt)
+    if learning_update is not None:
+        response["learning_update"] = learning_update
+    return response
 
 
 @router.get("/next")

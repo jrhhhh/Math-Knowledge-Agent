@@ -35,6 +35,8 @@ from app.ai.analyzer import (
     primary_base_url,
     primary_model,
     primary_timeout,
+    thinking_model,
+    thinking_timeout,
 )
 from app.ai.answer_links import build_answer_links
 from app.ai.answer_quality import evaluate_answer, quality_retry_instruction
@@ -58,7 +60,7 @@ from app.ai.exact_calculus import (
     verify_polynomial_identity,
 )
 from app.ai.exact_math import ExactMathError, check_identity, evaluate_exact
-from app.ai.symbolic_math import dispatch_symbolic_math, format_symbolic_answer
+from app.ai.symbolic_math import SymbolicTimeoutError, dispatch_symbolic_math, execute_symbolic_math_safe, format_symbolic_answer
 from app.ai.formula_validator import repair_formula
 from app.ai.lean_check import check_known_theorem
 from app.ai.local_fallback import local_math_answer, local_proof_review
@@ -242,7 +244,7 @@ def check_request_cancelled(cancel_event):
         raise RequestCancelledError("客户端已断开，已取消本次问答收尾。")
 
 
-def set_task_status(request_id: str | None, status: str, stage: str, detail: str | None = None, db: Session | None = None, question: str = "", result: dict | None = None):
+def set_task_status(request_id: str | None, status: str, stage: str, detail: str | None = None, db: Session | None = None, question: str = "", result: dict | None = None, record_event: bool = True):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     if not request_id:
         return
@@ -255,7 +257,15 @@ def set_task_status(request_id: str | None, status: str, stage: str, detail: str
             "updated_at": now.isoformat(),
         }
     if db is not None:
-        db.add(AgentTaskEvent(request_id=request_id, status=status, stage=stage, detail=detail))
+        if record_event:
+            last_event = (
+                db.query(AgentTaskEvent)
+                .filter(AgentTaskEvent.request_id == request_id)
+                .order_by(AgentTaskEvent.id.desc())
+                .first()
+            )
+            if last_event is None or (last_event.status, last_event.stage, last_event.detail) != (status, stage, detail):
+                db.add(AgentTaskEvent(request_id=request_id, status=status, stage=stage, detail=detail))
         item = db.query(AITaskStatus).filter(AITaskStatus.request_id == request_id).first()
         if item is None:
             item = AITaskStatus(request_id=request_id, question=question, goal=question, status=status, stage=stage, detail=detail, updated_at=now)
@@ -407,6 +417,13 @@ def generate_hint(request, db, request_id, cancel_event=None, progress_callback=
 class ProofAnalyzeRequest(BaseModel):
     question: str
     proof: str
+    persist_claims: bool = False
+    run_lean_review: bool = False
+    lean_template_id: str | None = None
+    formal_statement: str | None = None
+    formal_theorem_name: str | None = None
+    formal_imports: str = ""
+    lean_mode: Literal["auto", "lean", "natural_language"] = "auto"
 
 
 @router.post("/proof-analyze")
@@ -414,7 +431,7 @@ def analyze_proof(
     request: ProofAnalyzeRequest,
     db: Session = Depends(get_db),
 ):
-    """分析用户证明的步骤、逻辑缺口和相关知识点。"""
+    """分析用户证明的步骤、逻辑缺口和相关知识点；可选持久化命题依赖链与 Lean 锁定签名分步审查。"""
     if not request.question.strip() or not request.proof.strip():
         raise HTTPException(status_code=422, detail="question 和 proof 不能为空。")
 
@@ -485,7 +502,67 @@ def analyze_proof(
             "reason": str(step.get("reason", "")),
             "related_concepts": step.get("related_concepts", []),
         })
-    return {
+
+    lean_review_result = None
+    if request.run_lean_review and (request.lean_template_id or (request.formal_statement or "").strip()):
+        from app.ai.lean_review import resolve_template_signature, run_locked_lean_review
+
+        statement = (request.formal_statement or "").strip()
+        thm_name = request.formal_theorem_name
+        imports = request.formal_imports or ""
+        if request.lean_template_id:
+            tmpl = resolve_template_signature(request.lean_template_id)
+            statement = statement or tmpl["formal_statement"]
+            thm_name = thm_name or tmpl["theorem_name"]
+            imports = imports or tmpl["imports"]
+        lean_review_result = run_locked_lean_review(
+            question=request.question,
+            formal_statement=statement,
+            proof_text=request.proof,
+            theorem_name=thm_name,
+            imports=imports,
+            mode=request.lean_mode,
+        )
+
+    request_id = None
+    claims_payload = []
+    if request.persist_claims:
+        from app.models.agent_claim import AgentClaim
+
+        request_id = f"proof-{uuid4().hex[:12]}"
+        set_task_status(
+            request_id,
+            "succeeded",
+            "证明审查已完成",
+            db=db,
+            question=request.question,
+            result={"status": "model_reviewed" if result.get("review_source") != "local_rule_fallback" else "local_rule_reviewed"},
+        )
+        lean_steps_by_num = {
+            int(ls.get("step")): ls.get("status")
+            for ls in ((lean_review_result or {}).get("steps") or [])
+            if ls.get("step") is not None and ls.get("status")
+        }
+        prev_claim_id = None
+        for idx, step in enumerate(normalized_steps, 1):
+            stmt = (step.get("text") or f"步骤 {idx}").strip()[:10000]
+            step_num = int(step.get("step") or idx)
+            lean_tag = lean_steps_by_num.get(step_num)
+            source_label = f"proof_step_{step_num} · lean:{lean_tag}" if lean_tag else f"proof_step_{step_num}"
+            claim = AgentClaim(
+                request_id=request_id,
+                statement=stmt,
+                source=source_label,
+                depends_on=json.dumps([prev_claim_id] if prev_claim_id is not None else []),
+                status="unverified",
+            )
+            db.add(claim)
+            db.flush()
+            prev_claim_id = claim.id
+            claims_payload.append(claim_payload(claim))
+        db.commit()
+
+    response = {
         "question": request.question,
         "valid": bool(result.get("valid", False)),
         "correctness_status": "unverified",
@@ -496,6 +573,12 @@ def analyze_proof(
         "suggestions": result.get("suggestions", []),
         "matched_concepts": concept_context,
     }
+    if request_id is not None:
+        response["request_id"] = request_id
+        response["claims"] = claims_payload
+    if lean_review_result is not None:
+        response["lean_review"] = lean_review_result
+    return response
 
 
 # ============================================================
@@ -682,7 +765,8 @@ def _ask_impl(
     reasoning_callback=None,
 ):
     started_at = time.perf_counter()
-    deadline = started_at + REQUEST_BUDGET_SECONDS
+    effective_budget = max(REQUEST_BUDGET_SECONDS, thinking_timeout + 15.0) if request.deep_thinking else REQUEST_BUDGET_SECONDS
+    deadline = started_at + effective_budget
     degradation = []
     agent_tool_evidence = []
     question = request.question.strip()
@@ -718,7 +802,7 @@ def _ask_impl(
         cached = dict(cached)
         cached["request_id"] = request_id
         cached["cache_hit"] = True
-        set_task_status(request_id, "succeeded", "缓存命中", db=db, question=user_question, result=cached)
+        set_task_status(request_id, "succeeded", "缓存命中", db=db, question=user_question, result=cached, record_event=False)
         return cached
 
     # ========================================================
@@ -787,7 +871,10 @@ def _ask_impl(
                 else:
                     raise ExactMathError("微积分操作参数无效。")
             elif action == "symbolic_math":
-                agent_tool_evidence.append(dispatch_symbolic_math(str(params.get("operation", "")), params))
+                try:
+                    agent_tool_evidence.append(execute_symbolic_math_safe(str(params.get("operation", "")), params))
+                except SymbolicTimeoutError as exc:
+                    agent_tool_evidence.append({"status": "tool_timeout", "planned_action": action, "detail": str(exc)})
             elif action == "polynomial_identity":
                 agent_tool_evidence.append(verify_polynomial_identity(str(params.get("left", "")), str(params.get("right", ""))))
             elif action == "counterexample_search" and params.get("left") and params.get("right"):
@@ -1063,7 +1150,8 @@ def _ask_impl(
             primary_prompt += f"\n{source_section_title}\n" + format_audited_sources(audited_sources)
     primary_prompt += ("\n\n教材引用规则：只有确实使用提供的片段时，才在对应推理段落末尾写 [S片段编号]，例如 [S12]。"
                        "不得引用未提供的编号；引用只说明资料来源，不等于该推理已被验证。")
-    primary_timeout = 45.0 if request.deep_thinking else (30.0 if matched_concepts else 60.0)
+    active_model = thinking_model if request.deep_thinking else primary_model
+    primary_timeout = thinking_timeout if request.deep_thinking else (30.0 if matched_concepts else 60.0)
     primary_max_tokens = 4096 if request.deep_thinking else 2400
     model_extra_body = None if request.deep_thinking else {"thinking": {"type": "disabled"}}
 
@@ -1119,6 +1207,7 @@ def _ask_impl(
                 on_reasoning=on_reasoning_chunk if request.deep_thinking else None,
                 cancel_event=cancel_event,
                 circuit_enabled=True,
+                model=active_model,
                 extra_body=model_extra_body,
             )
             answer_source = "symbolic_math_guided"
@@ -1149,6 +1238,7 @@ def _ask_impl(
                 on_reasoning=on_reasoning_chunk if request.deep_thinking else None,
                 cancel_event=cancel_event,
                 circuit_enabled=True,
+                model=active_model,
                 extra_body=model_extra_body,
             )
             print("[Timing] final answer: %.2fs" % (time.perf_counter() - started_at))

@@ -109,6 +109,267 @@ async function renderAgentTaskEvents(requestId) { let panel = $('agentTaskEvents
 function ensureAnswerFeedback() { if ($('answerFeedback')) return; const panel = document.createElement('div'); panel.id = 'answerFeedback'; panel.className = 'answer-feedback'; panel.innerHTML = '<span>这份回答有帮助吗？</span><button type="button" data-rating="5">有帮助</button><button type="button" data-rating="2">需改进</button><textarea aria-label="回答反馈" placeholder="可选：指出需要改进的地方"></textarea><output></output>'; $('answer').parentElement?.appendChild(panel); panel.querySelectorAll('[data-rating]').forEach(button => button.addEventListener('click', () => submitAnswerFeedback(Number(button.dataset.rating)))); syncAnswerFeedback(); }
 function syncAnswerFeedback() { const panel = $('answerFeedback'); if (!panel) return; const answerId = lastAskResult?.answer_id; panel.hidden = !answerId; if (!answerId) return; if (panel.dataset.answerId !== String(answerId)) { panel.dataset.answerId = String(answerId); panel.querySelectorAll('button').forEach(button => { button.disabled = false; }); panel.querySelector('textarea').value = ''; panel.querySelector('output').textContent = ''; } }
 async function submitAnswerFeedback(rating) { const panel = $('answerFeedback'); const answerId = lastAskResult?.answer_id; if (!answerId) { panel.querySelector('output').textContent = '当前回答尚未保存，暂不能提交反馈。'; return; } panel.querySelectorAll('button').forEach(button => { button.disabled = true; }); try { const response = await fetch(`${API}/ai/answers/${answerId}/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rating, feedback: panel.querySelector('textarea').value.trim() || null }) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '提交失败'); panel.querySelector('output').textContent = '感谢反馈，已记录。'; } catch (error) { panel.querySelector('output').textContent = error.message; panel.querySelectorAll('button').forEach(button => { button.disabled = false; }); } }
+const LEAN_SNIPPETS = [
+  ['→', '→ ', ''], ['↔', '↔ ', ''], ['¬', '¬', ''], ['∧', '∧ ', ''], ['∨', '∨ ', ''],
+  ['∀', '∀ ', ''], ['∃', '∃ ', ''], ['≤', '≤ ', ''], ['∣', '∣ ', ''], ['⟨·,·⟩', '⟨', ', ⟩'],
+  ['have', 'have step_1 : ', ' := by\n  '], ['intro', 'intro ', ''], ['rcases', 'rcases ', ' with ⟨, ⟩'],
+  ['omega', 'omega', ''], ['simp', 'simp', ''], ['exact', 'exact ', ''], ['rw []', 'rw [', ']'],
+];
+
+function insertIntoTextarea(el, before, after = '') {
+  if (!el || el.disabled) return;
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? start;
+  const selected = el.value.slice(start, end);
+  el.value = el.value.slice(0, start) + before + selected + after + el.value.slice(end);
+  const cursor = start + before.length + selected.length;
+  el.focus();
+  el.setSelectionRange(cursor, cursor);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function mountLeanToolbar(container, textarea) {
+  if (!container || !textarea || container.dataset.mounted === '1') return;
+  container.dataset.mounted = '1';
+  container.innerHTML = LEAN_SNIPPETS.map(([label], idx) => `<button type="button" data-lean-sym="${idx}">${escapeHtml(label)}</button>`).join('');
+  container.querySelectorAll('[data-lean-sym]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [, before, after] = LEAN_SNIPPETS[Number(btn.dataset.leanSym)];
+      insertIntoTextarea(textarea, before, after);
+    });
+  });
+}
+window.mountLeanToolbar = mountLeanToolbar;
+
+function renderGoalStateBox(goalState, title = '当前 Lean Goal State（Infoview）') {
+  if (!goalState || !goalState.target) return '';
+  const hyps = (goalState.hypotheses || []).map(
+    (h) => `<li><code>${escapeHtml(h.name)}</code> <span class="lean-colon">:</span> <span>${escapeHtml(h.type)}</span></li>`
+  ).join('');
+  return `<div class="lean-infoview">
+    <div class="lean-infoview-head"><b>${escapeHtml(title)}</b><small>上下文前提 → ⊢ 待证目标</small></div>
+    ${hyps ? `<ul class="lean-hyp-list">${hyps}</ul>` : '<p class="muted lean-hyp-empty">（无局部前提）</p>'}
+    <div class="lean-target-line"><span class="lean-turnstile">⊢</span> <code>${escapeHtml(goalState.target)}</code></div>
+  </div>`;
+}
+
+function renderLeanReviewCard(data, targetId = '', options = {}) {
+  if (!data) return '';
+  const statusMap = {
+    formally_verified: { label: '内核校验通过', cls: 'is-good' },
+    formal_draft_verified: { label: '形式化草稿通过（待人工确认忠实度）', cls: 'is-draft' },
+    formal_goals_remaining: { label: '存在未闭合目标', cls: 'is-warn' },
+    axiom_violation: { label: '公理审计未通过', cls: 'is-err' },
+    safety_rejected: { label: '安全护栏拦截', cls: 'is-err' },
+    autoformalization_failed: { label: '自动形式化失败', cls: 'is-wait' },
+    formal_check_failed: { label: 'Lean 编译未通过', cls: 'is-warn' },
+    unavailable: { label: '环境不可用', cls: 'is-wait' },
+    tool_timeout: { label: '校验超时', cls: 'is-wait' },
+  };
+  const reviewSt = data.review_status || data.status;
+  const st = statusMap[reviewSt] || { label: reviewSt || '未知', cls: 'is-wait' };
+  const axiomsText = (data.axioms || []).length ? data.axioms.join(', ') : (data.axioms_ok ? '无公理依赖' : '未获取');
+  const sum = data.step_summary || null;
+  const summaryBar = sum && sum.total
+    ? `<div class="lean-summary-chips">
+        <span class="is-passed">已闭合 ${sum.passed} / ${sum.total}</span>
+        ${sum.isolated_passed ? `<span class="is-isolated">假设前步可闭合 ${sum.isolated_passed}</span>` : ''}
+        ${sum.failed ? `<span class="is-failed">失败 ${sum.failed}</span>` : ''}
+        ${sum.not_reached ? `<span class="is-pending">未到达 ${sum.not_reached}</span>` : ''}
+        ${data.cache_hit ? '<span class="is-cache">缓存命中</span>' : ''}
+      </div>`
+    : '';
+  const omegaHtml = (data.omega_counterexamples || []).length
+    ? `<div class="lean-omega-alert"><b>omega 算术反例（提示缺少条件或命题不成立）</b>${data.omega_counterexamples.map(c => `<pre>${escapeHtml(c)}</pre>`).join('')}</div>`
+    : '';
+  const realCeHtml = (data.real_counterexamples || []).length
+    ? `<div class="lean-ce-alert"><b>实数数值反例（提示命题缺条件或该步断言不成立）</b>${data.real_counterexamples.map(c => `<pre>${escapeHtml(JSON.stringify(c.assignment))} ⇒ ${escapeHtml(c.target)}（左 ${c.lhs} vs 右 ${c.rhs}）</pre>`).join('')}</div>`
+    : '';
+  const relCeHtml = (data.related_counterexamples || []).length
+    ? `<div class="lean-ce-alert is-soft"><b>相关经典反例参考</b><ul>${data.related_counterexamples.map(c => `<li><b>${escapeHtml(c.title || '')}</b>：${escapeHtml(c.example || c.statement || '')}</li>`).join('')}</ul></div>`
+    : '';
+  const shortcutHtml = data.shortcut_detected
+    ? `<div class="lean-shortcut-alert"><b>⚠ 检测到跳步/高阶策略捷径</b><p>${escapeHtml(data.shortcut_reason || '形式化证明跳过部分中间论证，请人工核对忠实度。')}</p></div>`
+    : '';
+  const engineLabel = data.engine === 'lean_lsp' ? (data.lsp_warm ? 'LSP 暖进程' : 'LSP 冷启动') : (data.engine === 'lean_cli' ? 'Lean CLI' : '');
+  const primaryGoal = data.goal_before_failure || (data.diagnoses_zh || []).find(d => d?.goal_state)?.goal_state || null;
+  const goalBoxHtml = primaryGoal ? renderGoalStateBox(primaryGoal, data.goal_before_failure ? '失败前 Lean Goal State（Infoview）' : '当前未闭合目标（Infoview）') : '';
+  const stepStatusMeta = {
+    passed: { cls: 'is-passed', label: '已闭合' },
+    isolated_passed: { cls: 'is-isolated', label: '假设前步可闭合' },
+    failed: { cls: 'is-failed', label: '失败/未闭合' },
+    not_reached: { cls: 'is-pending', label: '未到达' },
+  };
+  const stepsHtml = (data.steps || []).map((step) => {
+    const sm = stepStatusMeta[step.status] || stepStatusMeta.not_reached;
+    const diags = step.diagnoses || [];
+    const diagZhHtml = diags.map((d) => {
+      const tactics = (d.suggested_tactics || []).map(t => `<button type="button" class="lean-tactic-chip" data-insert-lean-tactic="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('');
+      return `<div class="lean-diag-zh"><p>${escapeHtml(d.summary_zh || '')}</p>${tactics ? `<div class="lean-tactic-row">推荐策略（点击插入）：${tactics}</div>` : ''}</div>`;
+    }).join('');
+    const btHtml = step.backtranslation_zh ? `<p class="lean-step-bt">回译：${escapeHtml(step.backtranslation_zh)}</p>` : '';
+    const rawDiagHtml = (step.diagnostics || []).length
+      ? `<details class="lean-raw-diag"><summary>查看 Lean 原始报错</summary>${step.diagnostics.map(d => `<pre class="lean-diag">${escapeHtml(d)}</pre>`).join('')}</details>`
+      : '';
+    return `<li class="lean-step ${sm.cls}"><div class="lean-step-head"><b>步骤 ${Number(step.step)} · <code>${escapeHtml(step.label || '')}</code></b><span class="lean-step-badge ${sm.cls}">${sm.label}</span></div>${step.original_text ? `<p class="lean-step-orig">${escapeHtml(step.original_text)}</p>` : ''}${step.tactic_snippet ? `<pre class="lean-step-code">${escapeHtml(step.tactic_snippet)}</pre>` : ''}${btHtml}${diagZhHtml}${rawDiagHtml}</li>`;
+  }).join('');
+  const goalsHtml = !primaryGoal && (data.unsolved_goals || []).length
+    ? `<div class="lean-goals"><b>未闭合目标（Unsolved Goals）</b>${data.unsolved_goals.map(g => `<pre>${escapeHtml(g)}</pre>`).join('')}</div>`
+    : '';
+  const warnHtml = (data.faithfulness_warnings || []).length
+    ? `<div class="proof-notes"><b>转译忠实度提醒</b><ul>${data.faithfulness_warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul></div>`
+    : '';
+  const adoptActions = [];
+  if (options.attemptId) {
+    if (['formal_goals_remaining', 'formal_check_failed', 'axiom_violation'].includes(reviewSt)) {
+      adoptActions.push(`<button type="button" class="analysis-adopt-btn" data-adopt-lean-review="${Number(options.attemptId)}">采纳首错定位至审核草稿 ↘</button>`);
+    }
+    if (reviewSt === 'formal_draft_verified') {
+      adoptActions.push(`<button type="button" class="analysis-adopt-btn" data-adopt-lean-verified="${Number(options.attemptId)}">已核对转译忠实，预填审核：正确 ↘</button>`);
+    }
+  }
+  const codeBlock = data.assembled_code
+    ? `<details class="lean-code-details"><summary>查看完整 Lean 4 校验代码</summary><pre>${escapeHtml(data.assembled_code)}</pre></details>`
+    : '';
+  const copyBtn = data.assembled_code
+    ? `<button type="button" class="lean-copy-btn" data-copy-lean-code>复制 Lean 代码</button>`
+    : '';
+  return `<section ${targetId ? `id="${targetId}"` : ''} class="lean-review-card ${st.cls}">
+    <div class="lean-review-head">
+      <div><span class="section-label">LEAN 4 LOCKED-SIGNATURE REVIEW</span><h4>${escapeHtml(data.summary_zh || st.label)}</h4></div>
+      <span class="lean-status-pill ${st.cls}">${escapeHtml(st.label)}</span>
+    </div>
+    <div class="lean-meta">
+      <span>模式：<b>${data.input_mode === 'lean' ? '直接 Lean 4 证明' : '自然语言分步形式化'}</b></span>
+      <span>公理审计：<b>${data.axioms_ok ? '标准公理 ✓' : '待核验'}</b>（${escapeHtml(axiomsText)}）</span>
+      ${engineLabel ? `<span>引擎：<b>${escapeHtml(engineLabel)}</b></span>` : ''}
+      ${data.duration_seconds != null ? `<span>耗时：${Number(data.duration_seconds).toFixed(2)}s</span>` : ''}
+      ${data.repair_rounds_used ? `<span>语法修复：${Number(data.repair_rounds_used)} 轮</span>` : ''}
+    </div>
+    ${summaryBar}
+    ${shortcutHtml}
+    ${omegaHtml}
+    ${realCeHtml}
+    ${relCeHtml}
+    ${goalBoxHtml}
+    ${data.formal_statement ? `<div class="lean-sig-box"><small>锁定签名（不可篡改）</small><pre>${escapeHtml(data.formal_statement)}</pre></div>` : ''}
+    ${stepsHtml ? `<ol class="lean-step-list">${stepsHtml}</ol>` : ''}
+    ${goalsHtml}
+    ${warnHtml}
+    ${codeBlock}
+    <div class="lean-card-foot"><p class="lean-disclaimer">${escapeHtml(data.disclaimer || '锁定签名并强制执行 #print axioms 公理审计。')}</p><div class="lean-foot-actions">${copyBtn}${adoptActions.join('')}</div></div>
+  </section>`;
+}
+window.renderLeanReviewCard = renderLeanReviewCard;
+
+document.addEventListener('click', (event) => {
+  const tacBtn = event.target?.closest?.('.lean-review-card [data-insert-lean-tactic]');
+  if (!tacBtn) return;
+  const tac = tacBtn.dataset.insertLeanTactic || '';
+  const target = tacBtn.closest('#practiceHistory, #practice') ? $('practiceAnswer') : $('proofDraft');
+  if (target && tac) insertIntoTextarea(target, `${tac}\n`, '');
+});
+
+document.addEventListener('click', async (event) => {
+  const btn = event.target?.closest?.('[data-copy-lean-code]');
+  if (!btn) return;
+  const code = btn.closest('.lean-review-card')?.querySelector('.lean-code-details pre')?.textContent || '';
+  if (!code) return;
+  try {
+    await navigator.clipboard.writeText(code);
+    btn.textContent = '已复制 ✓';
+    window.setTimeout(() => { btn.textContent = '复制 Lean 代码'; }, 1200);
+  } catch (_) {}
+});
+
+let proofLeanTemplates = [];
+let proofLeanTemplatesLoaded = false;
+async function ensureProofLeanTemplates() {
+  if (proofLeanTemplatesLoaded) return proofLeanTemplates;
+  try {
+    const res = await fetch(`${API}/ai/tools/lean-templates`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    proofLeanTemplates = data.items || [];
+    proofLeanTemplatesLoaded = true;
+    const select = $('proofLeanTemplate');
+    if (select) {
+      select.innerHTML = '<option value="">选择内置锁定定理模板（可选）</option>' + proofLeanTemplates.map(t => `<option value="${escapeHtml(t.id)}">${t.requires_mathlib ? '[Mathlib] ' : ''}${escapeHtml(t.title)} · ${escapeHtml(t.category)}</option>`).join('');
+    }
+    return proofLeanTemplates;
+  } catch (_) {
+    return [];
+  }
+}
+window.loadLeanTemplates = ensureProofLeanTemplates;
+
+function renderProofClaimsLedger(requestId, claims = []) {
+  const host = $('proofClaimsLedger');
+  if (!host || !requestId) return;
+  const statusMap = {
+    unverified: { label: '未验证', cls: 'is-unverified' },
+    retracted: { label: '已撤回', cls: 'is-retracted' },
+    needs_review: { label: '待复核', cls: 'is-needs-review' },
+  };
+  const rows = claims.map((c) => {
+    const st = statusMap[c.status] || { label: c.status, cls: 'is-unverified' };
+    const deps = (c.depends_on || []).length ? `依赖：${c.depends_on.map(id => `#${id}`).join('、')}` : '根前提';
+    return `<article class="claim-node ${st.cls}" data-claim-id="${c.id}">
+      <div class="claim-head"><b>#${c.id} · ${escapeHtml(c.source || 'claim')}</b><span class="claim-status-pill ${st.cls}">${escapeHtml(st.label)}</span></div>
+      <p class="claim-stmt">${escapeHtml(c.statement || '')}</p>
+      <div class="claim-foot"><small>${escapeHtml(deps)}${c.invalidation_reason ? ` · ${escapeHtml(c.invalidation_reason)}` : ''}</small>${c.status !== 'retracted' ? `<button type="button" data-retract-claim="${c.id}">撤回此前提</button>` : ''}</div>
+    </article>`;
+  }).join('');
+  host.innerHTML = `<div class="claims-head"><div><span class="section-label">CLAIMS DEPENDENCY LEDGER</span><h4>命题依赖账本 · 任务 <code>${escapeHtml(requestId)}</code></h4></div><small>撤回任意前提会沿依赖链自动标黄下游结论</small></div>
+    <div class="claims-list">${rows || '<p class="muted">暂无持久化命题记录。</p>'}</div>
+    <form id="addProofClaimForm" class="claims-add-form">
+      <input id="newClaimStatement" type="text" placeholder="新增前提或引理陈述…" maxlength="500" required />
+      <input id="newClaimDeps" type="text" placeholder="依赖 ID（如 1,2，可留空）" />
+      <button type="submit">添加命题</button>
+    </form>`;
+
+  host.querySelectorAll('[data-retract-claim]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const claimId = btn.dataset.retractClaim;
+      const reason = window.MathDialog
+        ? await window.MathDialog.prompt({ title: `撤回前提 #${claimId}`, message: '输入撤回原因（将传播标记依赖结论为待复核）：', defaultValue: '条件不足或存在反例' })
+        : window.prompt('输入撤回原因：', '条件不足或存在反例');
+      if (!reason) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${API}/ai/tasks/${encodeURIComponent(requestId)}/claims/${encodeURIComponent(claimId)}/retract`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
+        });
+        if (!res.ok) throw new Error((await res.json()).detail || '撤回失败');
+        const listRes = await fetch(`${API}/ai/tasks/${encodeURIComponent(requestId)}/claims`);
+        renderProofClaimsLedger(requestId, (await listRes.json()).items || []);
+      } catch (err) {
+        showMessage(`撤回命题失败：${err.message}`);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  host.querySelector('#addProofClaimForm')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const statement = host.querySelector('#newClaimStatement').value.trim();
+    const depsRaw = host.querySelector('#newClaimDeps').value.trim();
+    const depends_on = depsRaw ? depsRaw.split(/[,，\s]+/).map(Number).filter(n => Number.isInteger(n) && n > 0) : [];
+    if (!statement) return;
+    try {
+      const res = await fetch(`${API}/ai/tasks/${encodeURIComponent(requestId)}/claims`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ statement, source: 'user_added', depends_on }),
+      });
+      if (!res.ok) throw new Error((await res.json()).detail || '添加失败');
+      const listRes = await fetch(`${API}/ai/tasks/${encodeURIComponent(requestId)}/claims`);
+      renderProofClaimsLedger(requestId, (await listRes.json()).items || []);
+    } catch (err) {
+      showMessage(`添加命题失败：${err.message}`);
+    }
+  });
+}
+
 function renderProof(data) {
   const local = data.review_source === 'local_rule_fallback';
   const status = local ? '结构检查完成 · 仍需复核' : (data.valid ? '模型审查未发现明显问题' : '建议修改');
@@ -116,8 +377,11 @@ function renderProof(data) {
   const errorNames = { missing_assumption: '条件缺失', invalid_inference: '推理缺口', wrong_theorem: '定理使用不当', undefined_symbol: '符号未定义', circular_reasoning: '循环论证', incomplete: '过程不完整', none: '未标记错误' };
   const steps = (data.steps || []).map((step, index) => `<article class="proof-step ${step.status === 'valid' ? 'is-valid' : 'is-error'}"><div class="step-mark">${step.status === 'valid' ? '·' : '!'}</div><div><div class="step-top"><b>步骤 ${escapeHtml(String(step.step || index + 1))}</b><span>${escapeHtml(errorNames[step.error_type] || '待核对')}</span></div><p>${escapeHtml(step.text || '')}</p><small>${escapeHtml(step.reason || '')}</small></div></article>`).join('');
   const list = (title, items) => items?.length ? `<div class="proof-notes"><b>${title}</b><ul>${items.map(item => `<li>${escapeHtml(String(item))}</li>`).join('')}</ul></div>` : '';
+  const leanHtml = data.lean_review ? renderLeanReviewCard(data.lean_review, 'proofLeanResult') : '';
+  const claimsShell = data.request_id ? '<section id="proofClaimsLedger" class="claims-ledger"></section>' : '';
   $('proofResult').classList.remove('empty-state');
-  $('proofResult').innerHTML = `<div class="proof-summary"><div><span class="section-label">REVIEW RESULT</span><h3>${status}</h3><p>${escapeHtml(data.summary || '')}</p><small class="muted">${source} · 数学正确性尚未形式验证</small></div><span class="review-badge ${data.valid ? 'good' : 'warn'}">${local ? '结构检查' : '模型审查'}</span></div>${steps ? `<div class="proof-steps">${steps}</div>` : ''}${list('需补充或核对的条件', data.missing_assumptions)}${list('修改建议', data.suggestions)}`;
+  $('proofResult').innerHTML = `<div class="proof-summary"><div><span class="section-label">REVIEW RESULT</span><h3>${status}</h3><p>${escapeHtml(data.summary || '')}</p><small class="muted">${source} · 数学正确性尚未形式验证</small></div><span class="review-badge ${data.valid ? 'good' : 'warn'}">${local ? '结构检查' : '模型审查'}</span></div>${leanHtml}${steps ? `<div class="proof-steps">${steps}</div>` : ''}${list('需补充或核对的条件', data.missing_assumptions)}${list('修改建议', data.suggestions)}${claimsShell}`;
+  if (data.request_id) renderProofClaimsLedger(data.request_id, data.claims || []);
   typesetMath($('proofResult'));
 }
 
@@ -289,7 +553,150 @@ async function validateAndSaveGraph() {
     button.disabled = false;
   }
 }
-async function analyzeProof(event) { event.preventDefault(); const question = $('proofQuestion').value.trim(), proof = $('proofDraft').value.trim(); if (!question || !proof) return; clearMessage(); $('proofButton').disabled = true; $('proofButton').innerHTML = '审查中…'; $('proofResult').classList.remove('empty-state'); $('proofResult').innerHTML = '<div class="proof-loading">正在逐步核对证明链…</div>'; try { const response = await fetch(`${API}/ai/proof-analyze`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, proof }) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || '请求失败'); renderProof(data); } catch (error) { showMessage(`证明审查暂不可用：${error.message}`); $('proofResult').innerHTML = '<div class="empty-state">请检查后端服务或稍后重试。</div>'; } finally { $('proofButton').disabled = false; $('proofButton').innerHTML = '检查证明 <span>→</span>'; } }
+async function analyzeProof(event) {
+  event.preventDefault();
+  const question = $('proofQuestion').value.trim(), proof = $('proofDraft').value.trim();
+  if (!question || !proof) return;
+  clearMessage();
+  $('proofButton').disabled = true;
+  $('proofButton').innerHTML = '审查中…';
+  $('proofResult').classList.remove('empty-state');
+  $('proofResult').innerHTML = '<div class="proof-loading">正在逐步核对证明链与依赖关系…</div>';
+  const runLean = Boolean($('proofRunLean')?.checked);
+  const body = {
+    question,
+    proof,
+    persist_claims: true,
+    run_lean_review: runLean,
+    lean_template_id: $('proofLeanTemplate')?.value || null,
+    formal_statement: $('proofFormalStatement')?.value.trim() || null,
+    formal_imports: $('proofFormalImports')?.value.trim() || '',
+    lean_mode: $('proofLeanMode')?.value || 'auto',
+  };
+  try {
+    const response = await fetch(`${API}/ai/proof-analyze`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || '请求失败');
+    renderProof(data);
+  } catch (error) {
+    showMessage(`证明审查暂不可用：${error.message}`);
+    $('proofResult').innerHTML = '<div class="empty-state">请检查后端服务或稍后重试。</div>';
+  } finally {
+    $('proofButton').disabled = false;
+    $('proofButton').innerHTML = '检查证明 <span>→</span>';
+  }
+}
+$('proofLeanConfig')?.addEventListener('toggle', () => {
+  if ($('proofLeanConfig').open) {
+    ensureProofLeanTemplates();
+    mountLeanToolbar($('proofLeanToolbar'), $('proofDraft'));
+    window.LeanStudio?.mountLiveInfoview?.({
+      host: $('proofLeanInfoviewHost'),
+      textarea: $('proofDraft'),
+      getSignature: () => $('proofFormalStatement')?.value || '',
+      getImports: () => $('proofFormalImports')?.value || '',
+    });
+    window.LeanStudio?.mountMathlibSearch?.({
+      host: $('proofMathlibSearchHost'),
+      textarea: $('proofDraft'),
+      getImportsEl: () => $('proofFormalImports'),
+    });
+  }
+});
+$('proofLeanTemplate')?.addEventListener('change', () => {
+  const tmpl = proofLeanTemplates.find(t => t.id === $('proofLeanTemplate').value);
+  if (tmpl && $('proofFormalStatement')) {
+    $('proofFormalStatement').value = tmpl.formal_statement;
+    if ($('proofFormalImports')) $('proofFormalImports').value = tmpl.imports || '';
+  }
+});
+$('proofLoadTemplateBtn')?.addEventListener('click', async () => {
+  await ensureProofLeanTemplates();
+  const sel = $('proofLeanTemplate');
+  const tmpl = proofLeanTemplates.find(t => t.id === sel?.value) || proofLeanTemplates[0];
+  if (!tmpl) return;
+  if (sel) sel.value = tmpl.id;
+  if ($('proofQuestion')) $('proofQuestion').value = tmpl.statement_zh;
+  if ($('proofDraft')) $('proofDraft').value = tmpl.reference_proof_body;
+  if ($('proofFormalStatement')) $('proofFormalStatement').value = tmpl.formal_statement;
+  if ($('proofFormalImports')) $('proofFormalImports').value = tmpl.imports || '';
+  if ($('proofRunLean')) $('proofRunLean').checked = true;
+});
+$('proofLeanDraftSigBtn')?.addEventListener('click', async () => {
+  const q = $('proofQuestion')?.value.trim();
+  const note = $('proofLeanDraftNote');
+  if (!q) { showMessage('请先在上方填写题目陈述，再让 AI 起草 Lean 4 签名。'); return; }
+  const btn = $('proofLeanDraftSigBtn');
+  btn.disabled = true;
+  btn.textContent = '起草中…';
+  try {
+    const res = await fetch(`${API}/ai/tools/lean-draft-signature`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: q, imports: $('proofFormalImports')?.value.trim() || '' }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '起草失败');
+    if ($('proofFormalStatement') && data.formal_statement) $('proofFormalStatement').value = data.formal_statement;
+    if ($('proofFormalImports') && data.imports && !$('proofFormalImports').value.trim()) $('proofFormalImports').value = data.imports;
+    if (note) {
+      note.hidden = false;
+      note.textContent = `${data.signature_checked ? '语法预检通过 ✓' : `语法预检未通过：${data.signature_check_note || ''}`} · 中文回译：${data.backtranslation_zh || '—'}（${data.warning || '请核对等价性后锁定'}）`;
+    }
+  } catch (err) {
+    if (note) { note.hidden = false; note.textContent = `起草失败：${err.message}`; }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'AI 起草锁定签名';
+  }
+});
+$('proofLeanSkeletonBtn')?.addEventListener('click', async () => {
+  const stmt = $('proofFormalStatement')?.value.trim();
+  if (!stmt) { showMessage('请先选择模板或填写锁定的 Lean 4 签名头。'); return; }
+  try {
+    const res = await fetch(`${API}/ai/tools/lean-skeleton`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ formal_statement: stmt, imports: $('proofFormalImports')?.value.trim() || '' }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '骨架生成失败');
+    if ($('proofDraft')) $('proofDraft').value = data.skeleton || '';
+    if ($('proofLeanMode')) $('proofLeanMode').value = 'lean';
+    showMessage(`已生成分步证明骨架：${(data.tips_zh || []).join(' ')}`);
+  } catch (err) {
+    showMessage(`生成骨架失败：${err.message}`);
+  }
+});
+$('proofLeanDryRunBtn')?.addEventListener('click', async () => {
+  const proof = $('proofDraft')?.value.trim();
+  const stmt = $('proofFormalStatement')?.value.trim();
+  const tmplId = $('proofLeanTemplate')?.value || null;
+  if (!proof || (!stmt && !tmplId)) { showMessage('请填写证明体并选择模板或输入锁定 Lean 4 签名。'); return; }
+  const btn = $('proofLeanDryRunBtn');
+  btn.disabled = true;
+  btn.textContent = '预检中…';
+  try {
+    const res = await fetch(`${API}/ai/tools/lean-review`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: $('proofQuestion')?.value.trim() || '',
+        proof,
+        template_id: tmplId,
+        formal_statement: stmt || null,
+        formal_imports: $('proofFormalImports')?.value.trim() || '',
+        mode: $('proofLeanMode')?.value || 'auto',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '预检失败');
+    $('proofResult').classList.remove('empty-state');
+    $('proofResult').innerHTML = renderLeanReviewCard(data, 'proofLeanResult');
+  } catch (err) {
+    showMessage(`Lean 即时预检失败：${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '仅跑 Lean 即时预检';
+  }
+});
 function ensureConceptSearch() {
   if ($('conceptSearch')) return;
   const tools = $('graph').querySelector('.graph-tools');
@@ -1462,7 +1869,7 @@ function renderNotebook() {
   const query = $('notebookQuery').value.trim().toLocaleLowerCase();
   const items = notebookItems.filter(item => `${item.title} ${item.content}`.toLocaleLowerCase().includes(query));
   $('notebookCount').textContent = `${notebookItems.length} 道`;
-  $('notebookList').innerHTML = items.length ? items.map(item => `<button type="button" data-notebook-id="${item.id}" aria-pressed="${String(item.id) === $('practiceProblem').value}"><span class="notebook-item-number">${String(notebookItems.findIndex(x=>x.id===item.id)+1).padStart(2,'0')}</span><span class="notebook-item-copy"><b>${escapeHtml(item.title)}</b><small>${escapeHtml(notebookDifficulty(item.difficulty))} · ${item.generation ? 'DeepSeek' : '已收藏'}</small></span></button>`).join('') : '<p class="muted">暂无匹配题目。可先生成题目，再加入习题本。</p>';
+  $('notebookList').innerHTML = items.length ? items.map(item => `<button type="button" data-notebook-id="${item.id}" aria-pressed="${String(item.id) === $('practiceProblem').value}"><span class="notebook-item-number">${String(notebookItems.findIndex(x=>x.id===item.id)+1).padStart(2,'0')}</span><span class="notebook-item-copy"><b>${escapeHtml(item.title)}${item.formal_status === 'locked' ? ' <em class="notebook-lean-tag">Lean ✓</em>' : ''}</b><small>${escapeHtml(notebookDifficulty(item.difficulty))} · ${item.generation ? 'DeepSeek' : '已收藏'}</small></span></button>`).join('') : '<p class="muted">暂无匹配题目。可先生成题目，再加入习题本。</p>';
   directory.scrollLeft = scrollPosition.left;
   directory.scrollTop = scrollPosition.top;
   keepNotebookSelectionVisible();
@@ -1483,6 +1890,29 @@ async function loadPracticeProblems() {
     await loadPracticeProblem();
   } catch(error) { $('practiceStatus').textContent = error.message; }
 }
+window.openPracticeProblemById = async (pid) => {
+  window.MathWorkspace?.showView?.('practice');
+  await loadPracticeProblems();
+  if (pid && $('practiceProblem')) {
+    $('practiceProblem').value = String(pid);
+    await loadPracticeProblem();
+  }
+};
+$('importLeanTemplateBtn')?.addEventListener('click', () => {
+  window.LeanStudio?.openTemplateImportModal?.(async (res) => {
+    await window.openPracticeProblemById(res?.id);
+    $('practiceStatus').textContent = res?.already_exists ? '该模板题目已在习题本中，已为你打开。' : '已导入并锁定 Lean 4 证明题！';
+  });
+});
+$('batchFormalizeBtn')?.addEventListener('click', () => {
+  window.LeanStudio?.openBatchFormalizeModal?.(async (saved) => {
+    await loadPracticeProblems();
+    if (saved?.id) {
+      $('practiceProblem').value = String(saved.id);
+      await loadPracticeProblem();
+    }
+  });
+});
 let practiceHintLevel = 0;
 
 async function loadPracticeProblem() {
@@ -1503,7 +1933,108 @@ async function loadPracticeProblem() {
   $('notebookSolution').open = false;
   $('notebookSolutionContent').textContent = problem?.solution || '这道题暂未收录参考解答。';
   $('practiceStatus').textContent = '';
-  $('practicePrompt').innerHTML = problem ? `<div class="notebook-reading-meta"><span>题目 ${String(notebookItems.indexOf(problem)+1).padStart(2,'0')}</span><span>${escapeHtml(notebookDifficulty(problem.difficulty))}</span></div><h3>${escapeHtml(problem.title)}</h3><div class="concept-exercise-preview">${escapeHtml(problem.content)}</div><small class="practice-source">${problem.generation ? 'DeepSeek 生成辅助习题 · 参考解答待核对' : '习题本已保存题目'}</small>` : '习题本还没有题目，先生成一组辅助习题吧。';
+  const isLocked = problem?.formal_status === 'locked' && problem?.formal_statement;
+  const formalBadge = isLocked ? '<span class="lean-locked-badge">Lean 4 签名已锁定</span>' : '';
+  const formalBlock = problem ? `<details id="practiceFormalPanel" class="practice-formal-panel">
+    <summary>${isLocked ? '查看 / 编辑已锁定的 Lean 4 定理签名' : '配置 / 锁定 Lean 4 定理签名（开启分步形式化 Review）'}</summary>
+    <div class="practice-formal-body">
+      <div class="proof-lean-config-row">
+        <select id="practiceLeanTemplate" aria-label="选择 Lean 锁定模板"><option value="">套用内置 Lean 4 模板…</option></select>
+        <button type="button" id="practiceApplyTemplate">套用模板</button>
+      </div>
+      <textarea id="practiceFormalStatement" rows="2" placeholder="theorem thm_name (n : Nat) : ... := by">${escapeHtml(problem.formal_statement || '')}</textarea>
+      <textarea id="practiceFormalImports" rows="2" placeholder="可选导入（留空默认 Lean 4.19 Init；支持多行 import Mathlib.xxx）">${escapeHtml(problem.formal_imports || '')}</textarea>
+      <div class="practice-formal-actions">
+        <button type="button" id="practiceDraftFormal">AI 起草待锁定签名</button>
+        <button type="button" id="practiceSaveFormal" class="tb-primary-btn">锁定并校验签名语法</button>
+        ${isLocked ? '<button type="button" id="practiceUnlockFormal">解除锁定</button>' : ''}
+        <small id="practiceFormalStatus" class="muted"></small>
+      </div>
+      <p id="practiceFormalDraftNote" class="lean-draft-note" hidden></p>
+    </div>
+  </details>` : '';
+  $('practicePrompt').innerHTML = problem ? `<div class="notebook-reading-meta"><span>题目 ${String(notebookItems.indexOf(problem)+1).padStart(2,'0')}</span><span>${escapeHtml(notebookDifficulty(problem.difficulty))}</span>${formalBadge}</div><h3>${escapeHtml(problem.title)}</h3><div class="concept-exercise-preview">${escapeHtml(problem.content)}</div>${isLocked ? `<div class="lean-sig-box"><small>锁定定理签名</small><pre>${escapeHtml(problem.formal_statement)}</pre></div>` : ''}${formalBlock}<small class="practice-source">${problem.generation ? 'DeepSeek 生成辅助习题 · 参考解答待核对' : '习题本已保存题目'}</small>` : '习题本还没有题目，先生成一组辅助习题吧。';
+  if (problem) {
+    window.MathPractice?.setProblem?.(problem);
+    const formalPanel = $('practiceFormalPanel');
+    formalPanel?.addEventListener('toggle', async () => {
+      if (!formalPanel.open) return;
+      const templates = await ensureProofLeanTemplates();
+      const sel = $('practiceLeanTemplate');
+      if (sel && sel.options.length <= 1) {
+        sel.innerHTML = '<option value="">套用内置 Lean 4 模板…</option>' + templates.map(t => `<option value="${escapeHtml(t.id)}">${t.requires_mathlib ? '[Mathlib] ' : ''}${escapeHtml(t.title)}</option>`).join('');
+      }
+    });
+    $('practiceApplyTemplate')?.addEventListener('click', () => {
+      const sel = $('practiceLeanTemplate');
+      const tmpl = proofLeanTemplates.find(t => t.id === sel?.value);
+      if (!tmpl) return;
+      if ($('practiceFormalStatement')) $('practiceFormalStatement').value = tmpl.formal_statement;
+      if ($('practiceFormalImports')) $('practiceFormalImports').value = tmpl.imports || '';
+    });
+    $('practiceDraftFormal')?.addEventListener('click', async () => {
+      const btn = $('practiceDraftFormal');
+      const note = $('practiceFormalDraftNote');
+      btn.disabled = true;
+      btn.textContent = '起草中…';
+      try {
+        const res = await fetch(`${API}/ai/tools/lean-draft-signature`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: `${problem.title}\n${problem.content}`, imports: $('practiceFormalImports')?.value.trim() || '' }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '起草失败');
+        if ($('practiceFormalStatement') && data.formal_statement) $('practiceFormalStatement').value = data.formal_statement;
+        if ($('practiceFormalImports') && data.imports && !$('practiceFormalImports').value.trim()) $('practiceFormalImports').value = data.imports;
+        if (note) {
+          note.hidden = false;
+          note.textContent = `${data.signature_checked ? '语法预检通过 ✓' : `语法预检未通过：${data.signature_check_note || ''}`} · 中文回译：${data.backtranslation_zh || '—'}（${data.warning || '确认等价后再点击锁定'}）`;
+        }
+      } catch (err) {
+        if (note) { note.hidden = false; note.textContent = `起草失败：${err.message}`; }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'AI 起草待锁定签名';
+      }
+    });
+    $('practiceSaveFormal')?.addEventListener('click', async () => {
+      const st = $('practiceFormalStatus');
+      if (st) st.textContent = '校验签名中…';
+      try {
+        const res = await fetch(`${API}/problems/${encodeURIComponent(problem.id)}/formal-statement`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            formal_statement: $('practiceFormalStatement').value.trim(),
+            formal_imports: $('practiceFormalImports').value.trim(),
+            locked: true,
+          }),
+        });
+        const saved = await res.json();
+        if (!res.ok) throw new Error(saved.detail || '锁定失败');
+        Object.assign(problem, saved);
+        await loadPracticeProblem();
+        $('practiceStatus').textContent = saved.signature_checked ? 'Lean 4 签名已通过语法校验并锁定！' : `签名已锁定（未执行在线语法校验：${saved.signature_check_note || '环境未就绪'}）。`;
+      } catch (err) {
+        if (st) st.textContent = err.message;
+      }
+    });
+    $('practiceUnlockFormal')?.addEventListener('click', async () => {
+      try {
+        const res = await fetch(`${API}/problems/${encodeURIComponent(problem.id)}/formal-statement`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ formal_statement: '', locked: false }),
+        });
+        const saved = await res.json();
+        if (!res.ok) throw new Error(saved.detail || '解除锁定失败');
+        Object.assign(problem, saved);
+        await loadPracticeProblem();
+      } catch (err) {
+        $('practiceStatus').textContent = err.message;
+      }
+    });
+  } else {
+    window.MathPractice?.setProblem?.(null);
+  }
   typesetMath($('exerciseNotebook'));
   if (!problem) {
     window.MathPractice?.render([]);

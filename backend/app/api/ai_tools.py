@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.ai.agent_controller import extract_calculus_request
 from app.ai.exact_calculus import differentiate_polynomial, integrate_polynomial_definite, verify_polynomial_identity
 from app.ai.exact_math import ExactMathError, check_identity, evaluate_exact
-from app.ai.symbolic_math import dispatch_symbolic_math
+from app.ai.symbolic_math import SymbolicTimeoutError, dispatch_symbolic_math, execute_symbolic_math_safe
 from app.ai.tool_capabilities import capability_snapshot
 from app.database import get_db
 from app.models.agent_failed_path import AgentFailedPath
@@ -43,8 +43,10 @@ class SymbolicMathRequest(BaseModel):
     expression: str | None = None
     equation: str | None = None
     variable: str = "x"
+    variables: list[str] | None = None
     func_name: str = "y"
     point: str | int | float = "0"
+    point_map: dict[str, str | int | float] | None = None
     direction: str = "+-"
     order: int | None = None
     lower: str | int | float | None = None
@@ -52,10 +54,48 @@ class SymbolicMathRequest(BaseModel):
     matrix: list[list] | None = None
     matrix_a: list[list] | None = None
     vector_b: list | None = None
+    constraints: list[str] | None = None
+    left: str | None = None
+    right: str | None = None
 
 
 class LeanCheckRequest(BaseModel):
     theorem: str
+
+
+class LeanReviewRequest(BaseModel):
+    question: str = Field(default="", max_length=4000)
+    proof: str = Field(min_length=1, max_length=16000)
+    template_id: str | None = None
+    formal_statement: str | None = None
+    formal_theorem_name: str | None = None
+    formal_imports: str = ""
+    mode: str = "auto"
+
+
+class LeanDraftSignatureRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    imports: str = ""
+
+
+class LeanSkeletonRequest(BaseModel):
+    formal_statement: str = Field(min_length=1, max_length=4000)
+    imports: str = ""
+
+
+class LeanCursorRequest(BaseModel):
+    formal_statement: str = Field(min_length=1, max_length=4000)
+    proof: str = Field(default="", max_length=16000)
+    line: int = Field(default=1, ge=1)
+    column: int = Field(default=0, ge=0)
+    formal_imports: str = ""
+    formal_theorem_name: str | None = None
+
+
+class CounterexampleCatalogRequest(BaseModel):
+    query: str = ""
+    domain: str | None = None
+    limit: int = Field(default=4, ge=1, le=12)
 
 
 class IdentityCheckRequest(BaseModel):
@@ -152,7 +192,9 @@ def symbolic_math_tool(request: SymbolicMathRequest):
     """Run bounded AST-whitelisted SymPy symbolic calculus, linear algebra, ODE, or equation verification."""
     try:
         payload = {k: v for k, v in request.model_dump().items() if v is not None}
-        return dispatch_symbolic_math(request.operation, payload)
+        return execute_symbolic_math_safe(request.operation, payload)
+    except SymbolicTimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc)) from exc
     except ExactMathError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -168,6 +210,132 @@ def lean_check(request: LeanCheckRequest):
         return _ai().check_known_theorem(request.theorem)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/tools/lean-templates")
+def lean_templates():
+    from app.ai.lean_check import list_locked_templates
+
+    items = list_locked_templates()
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/tools/lean-review")
+def lean_review_tool(request: LeanReviewRequest):
+    from app.ai.lean_review import resolve_template_signature, run_locked_lean_review
+
+    if request.mode not in {"auto", "lean", "natural_language"}:
+        raise HTTPException(status_code=422, detail="mode 仅支持 auto、lean 或 natural_language。")
+    statement = request.formal_statement or ""
+    thm_name = request.formal_theorem_name
+    imports = request.formal_imports or ""
+    question = request.question or ""
+    if request.template_id:
+        try:
+            tmpl = resolve_template_signature(request.template_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        statement = statement.strip() or tmpl["formal_statement"]
+        thm_name = thm_name or tmpl["theorem_name"]
+        imports = imports or tmpl["imports"]
+        question = question or tmpl["statement_zh"]
+    if not statement.strip():
+        raise HTTPException(status_code=422, detail="请提供 template_id 或锁定的 formal_statement 签名。")
+    return run_locked_lean_review(
+        question=question or statement,
+        formal_statement=statement,
+        proof_text=request.proof,
+        theorem_name=thm_name,
+        imports=imports,
+        mode=request.mode,
+    )
+
+
+@router.post("/tools/lean-draft-signature")
+def lean_draft_signature(request: LeanDraftSignatureRequest):
+    from app.ai.lean_review import draft_locked_signature
+
+    try:
+        return draft_locked_signature(question=request.question, imports=request.imports)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI 起草 Lean 签名失败：{exc}") from exc
+
+
+@router.post("/tools/lean-skeleton")
+def lean_skeleton(request: LeanSkeletonRequest):
+    from app.ai.lean_check import generate_lean_skeleton
+
+    try:
+        return generate_lean_skeleton(request.formal_statement, imports=request.imports)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/tools/lean-goal")
+def lean_goal(request: LeanCursorRequest):
+    from app.ai.lean_lsp import LeanLSPError, LeanLSPTimeoutError, lsp_query_goal
+
+    try:
+        return lsp_query_goal(
+            request.formal_statement,
+            request.proof,
+            request.line,
+            request.column,
+            imports=request.formal_imports,
+            theorem_name=request.formal_theorem_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LeanLSPTimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc)) from exc
+    except LeanLSPError as exc:
+        return {"status": "unavailable", "reason": str(exc), "goals": [], "primary_goal": None, "suggested_tactics": [], "diagnostics_on_line": []}
+
+
+@router.post("/tools/lean-hover")
+def lean_hover(request: LeanCursorRequest):
+    from app.ai.lean_lsp import LeanLSPError, LeanLSPTimeoutError, lsp_query_hover
+
+    try:
+        return lsp_query_hover(
+            request.formal_statement,
+            request.proof,
+            request.line,
+            request.column,
+            imports=request.formal_imports,
+            theorem_name=request.formal_theorem_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LeanLSPTimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc)) from exc
+    except LeanLSPError as exc:
+        return {"status": "unavailable", "reason": str(exc), "contents": ""}
+
+
+@router.get("/tools/mathlib-search")
+def mathlib_search(q: str = "", limit: int = 8):
+    from app.ai.mathlib_index import mathlib_index_stats, search_mathlib_lemmas
+
+    if not q.strip():
+        return {"items": [], "recommended_imports": [], "stats": mathlib_index_stats()}
+    return search_mathlib_lemmas(q.strip(), limit=max(1, min(20, int(limit))))
+
+
+@router.post("/tools/mathlib-index/build")
+def mathlib_index_build(force: bool = False):
+    from app.ai.mathlib_index import build_mathlib_index
+
+    return build_mathlib_index(force=force)
+
+
+@router.post("/tools/counterexample-catalog")
+def counterexample_catalog(request: CounterexampleCatalogRequest):
+    from app.ai.counterexamples import search_counterexamples
+
+    return search_counterexamples(request.query, domain=request.domain, limit=request.limit)
 
 
 @router.post("/tools/counterexample-search")
@@ -271,7 +439,17 @@ def agent_step(request: AgentStepRequest, db: Session = Depends(get_db)):
             operation = parameters.get("operation")
             if not operation:
                 raise HTTPException(status_code=422, detail="symbolic_math 需要 operation 参数。")
-            result = dispatch_symbolic_math(str(operation), parameters)
+            try:
+                result = execute_symbolic_math_safe(str(operation), parameters)
+            except SymbolicTimeoutError as exc:
+                ai_mod.record_failed_path(db, request_id, action, "tool_timeout", str(exc))
+                db.commit()
+                result = {
+                    "status": "tool_timeout",
+                    "evidence_type": "symbolic_math",
+                    "operation": str(operation),
+                    "detail": str(exc),
+                }
         elif action == "polynomial_identity":
             if not parameters.get("left") or not parameters.get("right"):
                 raise HTTPException(status_code=422, detail="多项式恒等式检查需要 left 和 right。")
@@ -286,6 +464,41 @@ def agent_step(request: AgentStepRequest, db: Session = Depends(get_db)):
             if not theorem:
                 raise HTTPException(status_code=422, detail="lean_check 需要已登记的 theorem 参数。")
             result = ai_mod.check_known_theorem(str(theorem))
+        elif action == "counterexample_catalog":
+            from app.ai.counterexamples import search_counterexamples
+
+            catalog = search_counterexamples(
+                str(parameters.get("query") or request.question),
+                domain=parameters.get("domain"),
+                limit=int(parameters.get("limit") or 4),
+            )
+            result = {
+                **catalog,
+                "status": "computed" if catalog["items"] else "inconclusive",
+                "evidence_type": "counterexample_catalog",
+                "method": "curated_counterexample_catalog",
+            }
+        elif action == "lean_review":
+            from app.ai.lean_review import resolve_template_signature, run_locked_lean_review
+
+            statement = str(parameters.get("formal_statement") or "")
+            thm_name = parameters.get("formal_theorem_name")
+            imports = str(parameters.get("formal_imports") or "")
+            if parameters.get("template_id"):
+                tmpl = resolve_template_signature(str(parameters["template_id"]))
+                statement = statement or tmpl["formal_statement"]
+                thm_name = thm_name or tmpl["theorem_name"]
+                imports = imports or tmpl["imports"]
+            if not statement or not parameters.get("proof"):
+                raise HTTPException(status_code=422, detail="lean_review 需要锁定签名（formal_statement 或 template_id）及 proof。")
+            result = run_locked_lean_review(
+                question=request.question,
+                formal_statement=statement,
+                proof_text=str(parameters["proof"]),
+                theorem_name=thm_name,
+                imports=imports,
+                mode=str(parameters.get("mode") or "auto"),
+            )
         elif action == "review_proof":
             proof = parameters.get("proof")
             if not proof:

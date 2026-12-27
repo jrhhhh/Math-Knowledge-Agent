@@ -22,10 +22,13 @@
         displayMath: [['\\[', '\\]'], ['$$','$$']],
         processEscapes: true
       },
+      chtml: {
+        fontURL: './vendor/mathjax/es5/output/chtml/fonts/woff-v2'
+      },
       startup: { typeset: false }
     };
   </script>
-  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
+  <script defer src="./vendor/mathjax/es5/tex-chtml.js"></script>
 </head>
 <body>
   <div class="glass-ambient" aria-hidden="true"></div>
@@ -115,11 +118,39 @@
       </section>
       <section id="study-notes" class="panel notes-workspace" aria-label="学习笔记"><div class="panel-heading"><div><span class="section-label">学习笔记</span><h2>学习笔记</h2></div><div class="vault-actions"><button type="button" class="vault-trigger" data-open-vault>导出到 Obsidian</button><button type="button" id="newNote">新建笔记</button></div></div><div class="notes-toolbar"><input id="noteSearch" type="search" aria-label="搜索笔记" placeholder="搜索标题或正文"><select id="noteCourse" aria-label="笔记课程"><option value="">全部课程</option></select><select id="noteFilter" aria-label="笔记状态"><option value="all">全部笔记</option><option value="active">当前笔记</option><option value="favorite">收藏</option><option value="archived">已归档</option></select><span id="noteCount" class="notes-count" aria-live="polite"></span></div><div id="noteList"></div><dialog id="noteDialog" aria-labelledby="noteDialogTitle"><form id="noteForm"><div class="panel-heading"><h3 id="noteDialogTitle">编辑笔记</h3><button type="button" id="closeNote" aria-label="关闭笔记编辑">×</button></div><label>标题<input id="noteTitle" required maxlength="240"></label><label>课程<input id="noteCourseEdit" required maxlength="160"></label><label>正文<textarea id="noteContent" required></textarea></label><p class="muted">你的编辑不会覆盖保存时的原回答与证据。</p><output id="noteStatus"></output><button type="submit" id="saveNoteEdit">保存笔记</button></form></dialog></section>
       <section class="proof-workbench" id="proof">
-        <div class="proof-intro"><span class="pill">证明审查</span><h2>逐步检查推理链与缺失条件</h2><p>提交题目和你的证明草稿，定位逻辑跳跃与未验证前提。</p></div>
+        <div class="proof-intro"><span class="pill">证明审查</span><h2>逐步检查推理链与缺失条件</h2><p>提交题目和你的证明草稿，定位逻辑跳跃、命题依赖传播与 Lean 4 锁定签名核验。</p></div>
         <form id="proofForm" class="proof-form">
           <label>题目 / 要证明什么<textarea id="proofQuestion" placeholder="例如：证明连续映射把紧集映射为紧集" required></textarea></label>
-          <label>你的证明草稿<textarea id="proofDraft" placeholder="写下你的证明步骤…" required></textarea></label>
-          <div class="proof-actions"><span>题目与草稿会保留，可随时切回讲解或提示。</span><button type="submit" id="proofButton">检查证明 <span>→</span></button></div>
+          <label>你的证明草稿<textarea id="proofDraft" placeholder="写下你的证明步骤（也可直接输入 Lean 4 证明体步骤）…" required></textarea></label>
+          <details id="proofLeanConfig" class="proof-lean-config">
+            <summary>可选：Lean 4 锁定签名分步形式化 Review</summary>
+            <div class="proof-lean-config-body">
+              <div class="proof-lean-config-row">
+                <label class="practice-indep-toggle"><input type="checkbox" id="proofRunLean" /> 同时执行 Lean 4 锁定签名核验</label>
+                <select id="proofLeanMode" aria-label="Lean 输入模式">
+                  <option value="auto">自动识别（Lean / 自然语言）</option>
+                  <option value="natural_language">自然语言分步形式化</option>
+                  <option value="lean">直接 Lean 4 证明体</option>
+                </select>
+              </div>
+              <div class="proof-lean-config-row">
+                <select id="proofLeanTemplate" aria-label="选择内置 Lean 锁定模板"><option value="">选择内置锁定定理模板（可选）</option></select>
+                <button type="button" id="proofLoadTemplateBtn">填充示例</button>
+                <button type="button" id="proofLeanDraftSigBtn">AI 起草锁定签名</button>
+              </div>
+              <p id="proofLeanDraftNote" class="lean-draft-note" hidden></p>
+              <label>锁定的 Lean 4 theorem 签名头（仅签名，禁止篡改）<textarea id="proofFormalStatement" rows="2" placeholder="theorem my_thm (P Q : Prop) : (P → Q) → (¬ Q → ¬ P) := by"></textarea></label>
+              <label>可选导入（留空默认 Lean 4.19 Init）<textarea id="proofFormalImports" rows="2" placeholder="可选导入（留空默认 Lean 4.19 Init；本地已自动发现 Mathlib 4，支持多行 import Mathlib.xxx）"></textarea></label>
+              <div class="proof-lean-config-row">
+                <button type="button" id="proofLeanSkeletonBtn">生成分步骨架</button>
+                <button type="button" id="proofLeanDryRunBtn" class="tb-primary-btn">仅跑 Lean 即时预检</button>
+              </div>
+              <div id="proofLeanToolbar" class="lean-toolbar tex2jax_ignore" role="toolbar" aria-label="Lean 4 快捷符号与策略"></div>
+              <div id="proofLeanInfoviewHost"></div>
+              <div id="proofMathlibSearchHost"></div>
+            </div>
+          </details>
+          <div class="proof-actions"><span>题目与草稿会保留，并自动生成可撤回的命题依赖账本。</span><button type="submit" id="proofButton">检查证明 <span>→</span></button></div>
         </form>
         <div id="proofResult" class="proof-result empty-state">提交证明后，这里会出现逐步审查结果。</div>
       </section>
@@ -149,7 +180,7 @@
             </div></div>
           </section>
           <section id="exerciseNotebook" class="exercise-notebook" aria-label="习题本">
-            <div class="notebook-heading"><div><h3>习题本与间隔复习 <small id="notebookCount">0 道</small></h3><p>作答、人工审核、错题修订与间隔重测形成完整闭环。</p></div><div class="notebook-tools"><input id="notebookQuery" type="search" aria-label="搜索习题本" placeholder="搜索题目或题干"><button type="button" id="refreshPractice" aria-label="刷新习题本">刷新</button></div></div>
+            <div class="notebook-heading"><div><h3>习题本与间隔复习 <small id="notebookCount">0 道</small></h3><p>作答、人工审核、错题修订与间隔重测形成完整闭环。</p></div><div class="notebook-tools"><input id="notebookQuery" type="search" aria-label="搜索习题本" placeholder="搜索题目或题干"><button type="button" id="importLeanTemplateBtn">从 Lean 模板导入题</button><button type="button" id="batchFormalizeBtn">批量起草签名</button><button type="button" id="refreshPractice" aria-label="刷新习题本">刷新</button></div></div>
             <details id="reviewWorkspace" class="review-workspace">
               <summary><span>间隔复习队列</span><b id="reviewCounts">读取中…</b></summary>
               <div class="review-toolbar" role="group" aria-label="复习筛选">
@@ -192,7 +223,7 @@
         <div class="cr-mobile-tabs"><button type="button" data-cr-tab="reader" aria-pressed="true">阅读教材</button><button type="button" data-cr-tab="chat" aria-pressed="false">伴读对话</button></div>
         <div id="crWorkspace" class="cr-workspace" hidden>
           <div class="cr-reading">
-            <div class="cr-reader-toolbar"><button type="button" id="crOutlineToggle" aria-expanded="false" data-ui-icon="book">目录</button><button type="button" id="crSearchToggle" aria-expanded="false" data-ui-icon="search">搜全文</button><button type="button" id="crPrev" aria-label="教材上一页">‹</button><label>PDF <input id="crPage" type="number" min="1" value="1" aria-label="伴读 PDF 页码"></label><span id="crTotal">/ —</span><button type="button" id="crNext" aria-label="教材下一页">›</button><select id="crZoom" aria-label="教材缩放"><option value="1">适合宽度</option><option value="0.75">75%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><button id="crBookmark" type="button" data-ui-icon="star" aria-pressed="false">书签</button></div>
+            <div class="cr-reader-toolbar"><button type="button" id="crOutlineToggle" aria-expanded="false" data-ui-icon="book">目录</button><button type="button" id="crSearchToggle" aria-expanded="false" data-ui-icon="search">搜全文</button><button type="button" id="crCropToggle" aria-pressed="false" title="在原 PDF 页上拖拽框选图像或复杂公式，用于视觉解读或转 LaTeX">框选图/公式</button><button type="button" id="crPrev" aria-label="教材上一页">‹</button><label>PDF <input id="crPage" type="number" min="1" value="1" aria-label="伴读 PDF 页码"></label><span id="crTotal">/ —</span><button type="button" id="crNext" aria-label="教材下一页">›</button><select id="crZoom" aria-label="教材缩放"><option value="1">适合宽度</option><option value="0.75">75%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><button id="crBookmark" type="button" data-ui-icon="star" aria-pressed="false">书签</button></div>
             <div id="crSearchPanel" class="cr-search-panel" hidden>
               <form id="crSearchForm" class="cr-search-form">
                 <input id="crSearchInput" type="search" maxlength="200" placeholder="跨页搜索本书正文或标题（空格分隔多词）…" aria-label="跨页搜索教材" />
@@ -228,9 +259,30 @@
                   <p id="crScopeLabel" class="cr-scope-label"></p>
                   <details class="cr-quick"><summary>快捷动作</summary><div class="cr-actions"><button type="button" data-cr-action="explain">解释这一段</button><button type="button" data-cr-action="reason">补全推理</button><button type="button" data-cr-action="example">举例或反例</button><button type="button" data-cr-action="hint">只给提示</button></div></details>
                 </div>
-                <div id="crSelection" class="cr-selection" hidden><span></span><button id="crClearSelection" type="button" aria-label="取消教材选段">×</button></div>
+                <div id="crSelection" class="cr-selection" hidden><span></span><button id="crSelectionToLeanBtn" type="button" title="将选中定理起草为 Lean 4 证明题">→ Lean 证明题</button><button id="crClearSelection" type="button" aria-label="取消教材选段">×</button></div>
                 <label id="crPageCtxWrap" class="cr-page-ctx-toggle" hidden><input type="checkbox" id="crIncludePageCtx" /> 附带本页标题与相关定义提示</label>
                 <div id="crPinnedBasket" class="cr-pinned-basket" hidden></div>
+                <div id="crCropPreview" class="cr-crop-preview" hidden>
+                  <img id="crCropImg" alt="框选区域预览" />
+                  <div class="cr-crop-actions">
+                    <small id="crCropMeta"></small>
+                    <div>
+                      <button type="button" id="crCropExplainBtn" class="tb-primary-btn">看图伴读</button>
+                      <button type="button" id="crCropOcrBtn">公式转 LaTeX</button>
+                      <button type="button" id="crCropClearBtn" aria-label="清除框选">清除</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="crOcrResult" class="cr-ocr-result" hidden>
+                  <div class="cr-ocr-head"><b>视觉 OCR 结果（请核对原页）</b><button type="button" id="crOcrClose" aria-label="关闭 OCR 结果">×</button></div>
+                  <div id="crOcrPreview" class="cr-ocr-preview"></div>
+                  <textarea id="crOcrText" rows="3" aria-label="OCR 识别出的 LaTeX 文本"></textarea>
+                  <div class="cr-ocr-btns">
+                    <button type="button" id="crOcrCopyBtn">复制 LaTeX</button>
+                    <button type="button" id="crOcrToLeanBtn">起草 Lean 签名并入题库</button>
+                    <button type="button" id="crOcrApplyBtn" class="tb-primary-btn">回填本页校对</button>
+                  </div>
+                </div>
                 <div id="crSympyPanel" class="cr-sympy-panel" hidden>
                   <div class="cr-sympy-head">
                     <b>教材公式 SymPy 验算</b>
@@ -277,6 +329,7 @@
   <script src="./graph-renderer.js?v=atlas-3"></script>
   <script src="./graph-taxonomy.js?v=galaxy-1"></script>
   <script src="./graph-galaxy.js?v=atlas-3"></script>
+  <script src="./lean-studio.js?v=1"></script>
   <script src="./app.js?v=mod-6"></script>
   <script src="./chat-context.js?v=mod-1"></script>
   <script src="./graph-inspector.js?v=mod-3"></script>

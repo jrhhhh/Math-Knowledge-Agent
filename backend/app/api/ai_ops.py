@@ -207,6 +207,17 @@ def ai_health():
     metrics["primary_timeout_seconds"] = primary_timeout
     metrics["request_budget_seconds"] = _ai().REQUEST_BUDGET_SECONDS
     metrics["backup_model_configured"] = backup_client is not None
+    try:
+        from app.ai.analyzer import provider_routing_summary
+        from app.ai.local_vision import local_vision_capabilities
+        from app.ai.tool_capabilities import capability_snapshot
+        metrics["routing_profiles"] = {
+            **provider_routing_summary(),
+            "local_vision": local_vision_capabilities(),
+            "lean": capability_snapshot().get("formal_verification", {}),
+        }
+    except Exception:
+        metrics["routing_profiles"] = {}
     metrics["request_logs_deleted"] = cleanup_request_logs()
     return metrics
 

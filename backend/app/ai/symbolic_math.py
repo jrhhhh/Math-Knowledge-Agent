@@ -8,13 +8,25 @@ Never calls Python eval() or sympy.sympify() on untrusted input strings.
 from __future__ import annotations
 
 import ast
+import atexit
+import copy
+import json
 import math
+import multiprocessing as mp
+import os
 import re
+import threading
+from collections import OrderedDict
+from queue import Empty
 from typing import Any
 
 import sympy as s
 
 from app.ai.exact_math import ExactMathError
+
+
+class SymbolicTimeoutError(ExactMathError):
+    """Raised when a bounded SymPy worker exceeds its wall-clock deadline."""
 
 MAX_EXPRESSION_LENGTH = 240
 MAX_AST_NODES = 96
@@ -693,6 +705,247 @@ def solve_equation(equation: str, variable: str = "x") -> dict:
     }
 
 
+def _classify_symmetric_definiteness(hessian: s.Matrix, variables: list[s.Symbol]) -> tuple[str, list[str], bool]:
+    """Classify a symmetric constant (or evaluated) matrix using leading principal minors / eigenvalues."""
+    n = hessian.rows
+    leading = [s.simplify(hessian[:k, :k].det()) for k in range(1, n + 1)]
+    leading_str = [str(v) for v in leading]
+    if any(v.has(*variables) for v in leading):
+        return "point_dependent", leading_str, False
+    try:
+        numeric_vals = [float(s.N(v)) for v in leading]
+    except (TypeError, ValueError):
+        return "indeterminate", leading_str, False
+    if all(v > 0 for v in numeric_vals):
+        return "positive_definite", leading_str, True
+    if all(((-1) ** (i + 1)) * v > 0 for i, v in enumerate(numeric_vals)):
+        return "negative_definite", leading_str, True
+    try:
+        eigs = [complex(s.N(ev, 12)) for ev in hessian.eigenvals().keys()]
+        if all(abs(e.imag) < 1e-10 for e in eigs):
+            reals = [e.real for e in eigs]
+            if all(r >= -1e-10 for r in reals) and any(r > 1e-10 for r in reals):
+                return "positive_semidefinite", leading_str, True
+            if all(r <= 1e-10 for r in reals) and any(r < -1e-10 for r in reals):
+                return "negative_semidefinite", leading_str, True
+            if any(r > 1e-10 for r in reals) and any(r < -1e-10 for r in reals):
+                return "indefinite", leading_str, True
+            if all(abs(r) <= 1e-10 for r in reals):
+                return "zero_matrix", leading_str, True
+    except Exception:
+        pass
+    return "indeterminate", leading_str, False
+
+
+def _parse_var_list(variables: list[str] | None, expr_text: str) -> list[str]:
+    if variables:
+        cleaned = [str(v).strip() for v in variables if str(v).strip()]
+    else:
+        found = re.findall(r"\b([xytuz])\b", str(expr_text or ""))
+        cleaned = list(dict.fromkeys(found)) or ["x", "y"]
+    if not 1 <= len(cleaned) <= 4:
+        raise ExactMathError("多元分析仅支持 1 到 4 个变量。")
+    for v in cleaned:
+        _validate_variable(v)
+    return cleaned
+
+
+def symbolic_multivariate_analysis(
+    expression: str,
+    variables: list[str] | None = None,
+    point: dict[str, Any] | None = None,
+) -> dict:
+    """Compute exact gradient, Hessian, bounded stationary points, and definiteness/convexity classification."""
+    var_names = _parse_var_list(variables, expression)
+    symbols = [s.Symbol(name, real=True) for name in var_names]
+    var_map = dict(zip(var_names, symbols))
+    raw, expr = parse_symbolic_expr(expression, variables=var_map)
+
+    grad = [s.simplify(s.diff(expr, sym)) for sym in symbols]
+    hessian = s.Matrix([[s.simplify(s.diff(g, sym)) for sym in symbols] for g in grad])
+
+    eval_subs: dict[s.Symbol, s.Expr] = {}
+    point_out: dict[str, str] | None = None
+    if point:
+        point_out = {}
+        for name, sym in var_map.items():
+            if name not in point:
+                raise ExactMathError(f"观察点缺少变量 {name} 的坐标。")
+            _, pval = parse_symbolic_expr(str(point[name]), variables={})
+            eval_subs[sym] = pval
+            point_out[name] = str(pval)
+
+    hessian_eval = hessian.subs(eval_subs) if eval_subs else hessian
+    grad_eval = [s.simplify(g.subs(eval_subs)) for g in grad] if eval_subs else grad
+    definiteness, leading_minors, is_constant_or_eval = _classify_symmetric_definiteness(hessian_eval, symbols)
+
+    stationary_points: list[dict[str, str]] = []
+    try:
+        sols = s.solve(grad, symbols, dict=True)
+        for sol in sols[:6]:
+            if all(s.im(s.simplify(val)) == 0 for val in sol.values()):
+                stationary_points.append({sym.name: str(s.simplify(sol[sym])) for sym in symbols if sym in sol})
+    except Exception:
+        stationary_points = []
+
+    return {
+        **_provenance("multivariate_analysis", {"expression": expression, "variables": var_names, "point": point}),
+        "expression": raw,
+        "expression_latex": s.latex(expr),
+        "variables": var_names,
+        "point": point_out,
+        "gradient": [str(g) for g in grad_eval],
+        "gradient_latex": s.latex(s.Matrix(grad_eval)),
+        "hessian": [[str(hessian_eval[r, c]) for c in range(len(symbols))] for r in range(len(symbols))],
+        "hessian_latex": s.latex(hessian_eval),
+        "leading_principal_minors": leading_minors,
+        "definiteness": definiteness,
+        "global_convex": definiteness in {"positive_definite", "positive_semidefinite"} if (not eval_subs and is_constant_or_eval) else None,
+        "stationary_points": stationary_points,
+        "exact": True,
+        "status": "computed",
+        "evidence_type": "symbolic_math",
+        "method": "bounded_sympy_multivariate",
+        "assumptions": "在实变量上计算精确梯度与 Hessian；全局凸性仅在 Hessian 为常矩阵且半正定/正定时判定，变 Hessian 需指定点或结合定义域验证。",
+    }
+
+
+def symbolic_lagrange_kkt(
+    expression: str,
+    constraints: list[str],
+    variables: list[str] | None = None,
+) -> dict:
+    """Construct Lagrangian L = f - sum(lambda_i * g_i), solve stationary points, and back-substitute."""
+    if not constraints or not 1 <= len(constraints) <= 2:
+        raise ExactMathError("拉格朗日乘子法仅支持 1 到 2 个等式约束。")
+    combined = " ".join([expression, *constraints])
+    var_names = _parse_var_list(variables, combined)
+    symbols = [s.Symbol(name, real=True) for name in var_names]
+    var_map = dict(zip(var_names, symbols))
+    raw_obj, obj = parse_symbolic_expr(expression, variables=var_map)
+
+    parsed_constraints: list[s.Expr] = []
+    constraints_latex: list[str] = []
+    for raw_c in constraints:
+        c_text = str(raw_c or "").strip()
+        if "=" in c_text:
+            left_s, right_s = c_text.split("=", 1)
+            _, left_e = parse_symbolic_expr(left_s, variables=var_map)
+            _, right_e = parse_symbolic_expr(right_s, variables=var_map)
+            g_expr = s.simplify(left_e - right_e)
+        else:
+            _, g_expr = parse_symbolic_expr(c_text, variables=var_map)
+        parsed_constraints.append(g_expr)
+        constraints_latex.append(f"{s.latex(g_expr)} = 0")
+
+    lambdas = [s.Symbol(f"lambda_{i + 1}", real=True) for i in range(len(parsed_constraints))]
+    lagrangian = obj - sum(lam * g for lam, g in zip(lambdas, parsed_constraints))
+    all_vars = [*symbols, *lambdas]
+    eqs = [s.diff(lagrangian, v) for v in all_vars]
+
+    solutions_out: list[dict[str, Any]] = []
+    all_verified = True
+    try:
+        raw_sols = s.solve(eqs, all_vars, dict=True)
+    except Exception as exc:
+        raise ExactMathError(f"未能求得封闭解：{exc}") from exc
+
+    for sol in raw_sols[:8]:
+        vals = {v: s.simplify(sol[v]) for v in all_vars if v in sol}
+        grad_ok = all(s.simplify(eq.subs(vals)) == 0 for eq in eqs)
+        all_verified = all_verified and grad_ok
+        solutions_out.append({
+            "point": {sym.name: str(vals[sym]) for sym in symbols if sym in vals},
+            "multipliers": {lam.name: str(vals[lam]) for lam in lambdas if lam in vals},
+            "objective_value": str(s.simplify(obj.subs(vals))),
+            "objective_latex": s.latex(s.simplify(obj.subs(vals))),
+            "verified_kkt_stationarity": grad_ok,
+        })
+
+    return {
+        **_provenance("lagrange_kkt", {"expression": expression, "constraints": constraints, "variables": var_names}),
+        "expression": raw_obj,
+        "expression_latex": s.latex(obj),
+        "constraints_latex": constraints_latex,
+        "lagrangian_latex": s.latex(lagrangian),
+        "variables": var_names,
+        "solutions": solutions_out,
+        "all_verified": bool(solutions_out and all_verified) if solutions_out else False,
+        "exact": True,
+        "status": "computed",
+        "evidence_type": "symbolic_math",
+        "method": "bounded_sympy_lagrange_kkt",
+        "assumptions": "仅检查等式约束的拉格朗日一阶驻点条件 ∇L = 0 并回代验证；未自动判定LICQ正则性、全局最优性与二阶边界条件。",
+    }
+
+
+def symbolic_check_equivalence(
+    left: str,
+    right: str,
+    variable: str = "x",
+    variables: list[str] | None = None,
+) -> dict:
+    """Check whether two symbolic expressions are algebraically equivalent; find a rational witness if not."""
+    if variables:
+        var_names = _parse_var_list(variables, f"{left} {right}")
+    else:
+        _validate_variable(variable)
+        var_names = [variable]
+    symbols = [s.Symbol(name, real=True) for name in var_names]
+    var_map = dict(zip(var_names, symbols))
+    raw_l, expr_l = parse_symbolic_expr(left, variables=var_map)
+    raw_r, expr_r = parse_symbolic_expr(right, variables=var_map)
+    diff = expr_l - expr_r
+
+    simplified = s.simplify(diff)
+    if simplified != 0:
+        try:
+            if s.expand(diff) == 0:
+                simplified = s.Integer(0)
+            elif s.trigsimp(diff) == 0:
+                simplified = s.Integer(0)
+        except Exception:
+            pass
+
+    equivalent = simplified == 0
+    witness = None
+    if not equivalent:
+        probes = [s.Integer(0), s.Integer(1), s.Integer(2), s.Integer(-1), s.Rational(1, 2)]
+        for val in probes:
+            subs = {sym: val for sym in symbols}
+            try:
+                lv = s.simplify(expr_l.subs(subs))
+                rv = s.simplify(expr_r.subs(subs))
+                if lv.is_finite is False or rv.is_finite is False or lv.has(s.zoo, s.nan) or rv.has(s.zoo, s.nan):
+                    continue
+                if s.simplify(lv - rv) != 0:
+                    witness = {
+                        "point": {sym.name: str(val) for sym in symbols},
+                        "left_value": str(lv),
+                        "right_value": str(rv),
+                    }
+                    break
+            except Exception:
+                continue
+
+    return {
+        **_provenance("check_equivalence", {"left": left, "right": right, "variables": var_names}),
+        "left": raw_l,
+        "right": raw_r,
+        "left_latex": s.latex(expr_l),
+        "right_latex": s.latex(expr_r),
+        "difference": str(simplified),
+        "difference_latex": s.latex(simplified),
+        "equivalent": equivalent,
+        "witness": witness,
+        "exact": True,
+        "status": "computed" if equivalent else "counterexample_found" if witness else "inconclusive",
+        "evidence_type": "symbolic_math",
+        "method": "bounded_sympy_equivalence",
+        "assumptions": "在实变量上通过 simplify/expand/trigsimp 化简差式；不等时尝试有限有理测试点构造反例见证（未处理分段绝对值与复支割）。",
+    }
+
+
 def dispatch_symbolic_math(operation: str, parameters: dict) -> dict:
     """Unified dispatcher for /ai/tools/symbolic and agent symbolic_math actions."""
     op = str(operation or "").strip().lower()
@@ -742,9 +995,33 @@ def dispatch_symbolic_math(operation: str, parameters: dict) -> dict:
             str(parameters.get("equation", "")),
             variable=str(parameters.get("variable", "x")),
         )
+    if op in {"multivariate_analysis", "gradient", "hessian", "convexity"}:
+        return symbolic_multivariate_analysis(
+            str(parameters.get("expression", "")),
+            variables=parameters.get("variables"),
+            point=parameters.get("point_map") or (parameters.get("point") if isinstance(parameters.get("point"), dict) else None),
+        )
+    if op in {"lagrange_kkt", "lagrange", "kkt"}:
+        constraints = parameters.get("constraints")
+        if not constraints:
+            raise ExactMathError("拉格朗日乘子法需要提供 constraints 约束列表。")
+        return symbolic_lagrange_kkt(
+            str(parameters.get("expression", "")),
+            list(constraints),
+            variables=parameters.get("variables"),
+        )
+    if op in {"check_equivalence", "equivalence", "step_equivalence"}:
+        if not parameters.get("left") or not parameters.get("right"):
+            raise ExactMathError("步间等价检验需要提供 left 与 right 两个表达式。")
+        return symbolic_check_equivalence(
+            str(parameters["left"]),
+            str(parameters["right"]),
+            variable=str(parameters.get("variable", "x")),
+            variables=parameters.get("variables"),
+        )
     raise ExactMathError(
         "不支持的符号计算操作；支持 limit、symbolic_differentiate、indefinite_integral、definite_integral、"
-        "series、matrix_analysis、solve_linear_system、solve_ode、solve_equation。"
+        "series、matrix_analysis、solve_linear_system、solve_ode、solve_equation、multivariate_analysis、lagrange_kkt、check_equivalence。"
     )
 
 
@@ -848,4 +1125,168 @@ def format_symbolic_answer(result: dict) -> str:
         check_tag = "全部解已代回原方程核验通过" if result.get("all_roots_verified") else "部分解请手动核验"
         return f"{body}\n依据：受控 SymPy 符号求解（{check_tag}）。\n适用范围：{result['assumptions']}"
 
+    if op == "multivariate_analysis":
+        def_map = {
+            "positive_definite": "正定（严格局部极小/严格凸）",
+            "positive_semidefinite": "半正定（凸）",
+            "negative_definite": "负定（严格局部极大/严格凹）",
+            "negative_semidefinite": "半负定（凹）",
+            "indefinite": "不定（鞍点）",
+            "point_dependent": "随坐标点变化",
+        }
+        def_label = def_map.get(result.get("definiteness"), result.get("definiteness"))
+        pts = "、".join(str(p) for p in result.get("stationary_points") or []) or "未求得实驻点或非封闭"
+        return (
+            f"结论：函数 \\(f = {result['expression_latex']}\\) 的精确多元分析：\n"
+            f"- 梯度：\\(\\nabla f = {result['gradient_latex']}\\)\n"
+            f"- Hessian：\\(H_f = {result['hessian_latex']}\\)\n"
+            f"- 顺序主子式：{', '.join(result.get('leading_principal_minors') or [])}\n"
+            f"- 判定：{def_label}；驻点：{pts}\n"
+            f"适用范围：{result['assumptions']}"
+        )
+
+    if op == "lagrange_kkt":
+        sol_lines = [
+            f"- 点 {item['point']}，乘子 {item['multipliers']}，目标值 \\({item['objective_latex']}\\)（驻点回代：{'通过' if item['verified_kkt_stationarity'] else '未通过'}）"
+            for item in result.get("solutions") or []
+        ] or ["- 未求得封闭驻点。"]
+        return (
+            f"结论：拉格朗日函数 \\(L = {result['lagrangian_latex']}\\) 的一阶驻点：\n"
+            + "\n".join(sol_lines)
+            + f"\n适用范围：{result['assumptions']}"
+        )
+
+    if op == "check_equivalence":
+        if result.get("equivalent"):
+            body = f"结论：\\({result['left_latex']} \\equiv {result['right_latex']}\\) **代数等价**（差式化简为 0）。"
+        elif result.get("witness"):
+            w = result["witness"]
+            body = f"结论：两式**不等价**，反例见证点 {w['point']}（左 = {w['left_value']}，右 = {w['right_value']}）。"
+        else:
+            body = f"结论：暂未能化简差式 \\({result['difference_latex']}\\) 为 0，需进一步核验。"
+        return f"{body}\n适用范围：{result['assumptions']}"
+
     return f"结论：受控 SymPy 符号计算已完成。\n适用范围：{result.get('assumptions', '')}"
+
+
+# ---------------------------------------------------------------------------
+# Warm multiprocessing worker with hard wall-clock timeout & bounded LRU cache
+# ---------------------------------------------------------------------------
+
+_SYMBOLIC_CACHE: OrderedDict = OrderedDict()
+_SYMBOLIC_CACHE_MAX = 256
+_SYMBOLIC_CACHE_LOCK = threading.Lock()
+_SYMBOLIC_WORKER_LOCK = threading.Lock()
+_SYMBOLIC_WORKER_PROC = None
+_SYMBOLIC_WORKER_REQ = None
+_SYMBOLIC_WORKER_RES = None
+
+
+def _symbolic_worker_loop(req_q, res_q):
+    while True:
+        item = req_q.get()
+        if item is None:
+            break
+        operation, parameters = item
+        try:
+            res_q.put({"result": dispatch_symbolic_math(operation, parameters)})
+        except ExactMathError as exc:
+            res_q.put({"exact_error": str(exc)})
+        except Exception as exc:
+            res_q.put({"error": str(exc) or "符号计算执行失败"})
+
+
+def _shutdown_symbolic_worker():
+    global _SYMBOLIC_WORKER_PROC, _SYMBOLIC_WORKER_REQ, _SYMBOLIC_WORKER_RES
+    proc, req_q, res_q = _SYMBOLIC_WORKER_PROC, _SYMBOLIC_WORKER_REQ, _SYMBOLIC_WORKER_RES
+    _SYMBOLIC_WORKER_PROC = _SYMBOLIC_WORKER_REQ = _SYMBOLIC_WORKER_RES = None
+    if proc is not None:
+        try:
+            if proc.is_alive():
+                if req_q is not None:
+                    try:
+                        req_q.put_nowait(None)
+                    except Exception:
+                        pass
+                proc.join(timeout=0.35)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(timeout=1.0)
+        except Exception:
+            pass
+    for q in (req_q, res_q):
+        if q is not None:
+            try:
+                q.close()
+                q.cancel_join_thread()
+            except Exception:
+                pass
+
+
+atexit.register(_shutdown_symbolic_worker)
+
+
+def _ensure_symbolic_worker():
+    global _SYMBOLIC_WORKER_PROC, _SYMBOLIC_WORKER_REQ, _SYMBOLIC_WORKER_RES
+    if _SYMBOLIC_WORKER_PROC is not None and _SYMBOLIC_WORKER_PROC.is_alive():
+        return _SYMBOLIC_WORKER_REQ, _SYMBOLIC_WORKER_RES
+    _shutdown_symbolic_worker()
+    ctx = mp.get_context("spawn")
+    req_q = ctx.Queue()
+    res_q = ctx.Queue()
+    proc = ctx.Process(target=_symbolic_worker_loop, args=(req_q, res_q), daemon=True)
+    proc.start()
+    _SYMBOLIC_WORKER_PROC, _SYMBOLIC_WORKER_REQ, _SYMBOLIC_WORKER_RES = proc, req_q, res_q
+    return req_q, res_q
+
+
+def execute_symbolic_math_safe(
+    operation: str,
+    parameters: dict,
+    timeout_seconds: float | None = None,
+) -> dict:
+    """Execute dispatch_symbolic_math inside an isolated warm worker with hard timeout."""
+    raw_timeout = timeout_seconds
+    if raw_timeout is None:
+        try:
+            raw_timeout = float(os.getenv("MATH_AGENT_SYMPY_TIMEOUT_SECONDS", "8.0"))
+        except (TypeError, ValueError):
+            raw_timeout = 8.0
+    timeout = max(1.0, min(30.0, float(raw_timeout)))
+
+    if os.getenv("MATH_AGENT_SYMPY_INPROCESS") == "1":
+        return dispatch_symbolic_math(operation, parameters)
+
+    cache_key = (str(operation or "").strip().lower(), json.dumps(parameters, sort_keys=True, ensure_ascii=False))
+    with _SYMBOLIC_CACHE_LOCK:
+        cached = _SYMBOLIC_CACHE.get(cache_key)
+        if cached is not None:
+            _SYMBOLIC_CACHE.move_to_end(cache_key)
+            return copy.deepcopy(cached)
+
+    with _SYMBOLIC_WORKER_LOCK:
+        try:
+            req_q, res_q = _ensure_symbolic_worker()
+            req_q.put((operation, parameters))
+            value = res_q.get(timeout=timeout)
+        except Empty as exc:
+            _shutdown_symbolic_worker()
+            raise SymbolicTimeoutError(f"符号计算超过 {timeout:g} 秒，请简化表达式或矩阵。") from exc
+        except SymbolicTimeoutError:
+            raise
+        except Exception as exc:
+            _shutdown_symbolic_worker()
+            raise ExactMathError(f"符号计算子进程异常：{exc}") from exc
+
+    if "exact_error" in value:
+        raise ExactMathError(value["exact_error"])
+    if "error" in value:
+        raise ExactMathError(value["error"])
+
+    result = value["result"]
+    with _SYMBOLIC_CACHE_LOCK:
+        _SYMBOLIC_CACHE[cache_key] = copy.deepcopy(result)
+        _SYMBOLIC_CACHE.move_to_end(cache_key)
+        while len(_SYMBOLIC_CACHE) > _SYMBOLIC_CACHE_MAX:
+            _SYMBOLIC_CACHE.popitem(last=False)
+    return result

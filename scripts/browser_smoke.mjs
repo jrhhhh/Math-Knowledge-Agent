@@ -6,11 +6,17 @@ const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage();
 try {
   await page.addInitScript(value => { window.MATH_AGENT_API = value; }, api);
+  const cdnHits = [];
+  page.on('request', req => {
+    const url = req.url();
+    if (url.includes('cdn.jsdelivr.net')) cdnHits.push(url);
+  });
   await page.goto(`${base}/formula-test.html`, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => document.querySelector('#status')?.textContent.includes('渲染完成'));
   const formulaCount = await page.locator('mjx-container').count();
   if (formulaCount < 5) throw new Error(`expected at least 5 rendered formulas, got ${formulaCount}`);
   await page.goto(`${base}/index.html`, { waitUntil: 'networkidle' });
+  if (cdnHits.length) throw new Error(`expected offline MathJax with zero CDN requests, got: ${cdnHits.join(', ')}`);
   const startupOpsHits = [];
   page.on('request', req => {
     const url = req.url();
@@ -47,10 +53,31 @@ try {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: '定 理 1：x <= 0 => x != 1', mode: 'unicode' }),
     }).then(r => r.json());
-    return { sym, ocr };
+    const mv = await fetch(`${window.MATH_AGENT_API}/ai/tools/symbolic`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'multivariate_analysis', expression: 'x^2 + y^2', variables: ['x', 'y'] }),
+    }).then(r => r.json());
+    const leanTmpls = await fetch(`${window.MATH_AGENT_API}/ai/tools/lean-templates`).then(r => r.json());
+    const mathlibSearch = await fetch(`${window.MATH_AGENT_API}/ai/tools/mathlib-search?q=${encodeURIComponent('紧集')}&limit=5`).then(r => r.json());
+    const leanSkel = await fetch(`${window.MATH_AGENT_API}/ai/tools/lean-skeleton`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ formal_statement: 'theorem s_demo (P Q : Prop) : (P → Q) ↔ (¬ Q → ¬ P) := by' }),
+    }).then(r => r.json());
+    const counterex = await fetch(`${window.MATH_AGENT_API}/ai/tools/counterexample-catalog`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: '鞍点' }),
+    }).then(r => r.json());
+    const storage = await fetch(`${window.MATH_AGENT_API}/maintenance/storage-stats`).then(r => r.json());
+    return { sym, ocr, mv, leanTmpls, mathlibSearch, leanSkel, counterex, storage };
   });
   if (!apiChecks.sym?.verified_by_substitution) throw new Error('SymPy ODE checkodesol verification failed');
   if (apiChecks.ocr?.cleaned !== '定理 1：x ≤ 0 ⇒ x ≠ 1') throw new Error(`unexpected OCR cleanup: ${apiChecks.ocr?.cleaned}`);
+  if (apiChecks.mv?.definiteness !== 'positive_definite') throw new Error(`unexpected multivariate definiteness: ${apiChecks.mv?.definiteness}`);
+  if ((apiChecks.leanTmpls?.total || 0) < 35) throw new Error(`expected at least 35 locked Lean templates (14 Init + 21 Mathlib), got ${apiChecks.leanTmpls?.total}`);
+  if (!(apiChecks.mathlibSearch?.recommended_imports || []).includes('Mathlib.Topology.Compactness.Compact')) throw new Error('mathlib-search did not return compact module');
+  if (!(apiChecks.leanSkel?.skeleton || '').includes('intro')) throw new Error('expected Lean skeleton to include intro');
+  if (!(apiChecks.counterex?.items || []).some(i => i.id === 'saddle_point_gradient_zero')) throw new Error('counterexample catalog missing saddle point');
+  if (!apiChecks.storage?.tables || typeof apiChecks.storage?.journal_mode !== 'string') throw new Error('storage-stats endpoint malformed');
   if (startupOpsHits.length) throw new Error(`unexpected management polling on #ask: ${startupOpsHits.join(', ')}`);
   const graphConcept = await page.evaluate(async () => {
     const name = '紧致性冒烟测试';
@@ -131,6 +158,16 @@ try {
   await page.getByRole('link', { name: '练习', exact: true }).click();
   await page.waitForSelector('#practiceMathBar');
   if (!(await page.locator('#togglePracticePreview').isVisible())) throw new Error('practice live formula preview button missing');
+  // Verify Proof workbench Lean Studio v2 controls and Course Reader crop button exist
+  if (!(await page.locator('#proofLeanConfig').count())) throw new Error('proof Lean config panel missing');
+  if (!(await page.locator('#proofLeanDraftSigBtn').count())) throw new Error('proof Lean draft signature button missing');
+  if (!(await page.locator('#proofLeanDryRunBtn').count())) throw new Error('proof Lean dry-run button missing');
+  if (!(await page.locator('#proofLeanToolbar').count())) throw new Error('proof Lean toolbar missing');
+  if ((await page.locator('#proofFormalImports').evaluate(el => el.tagName)) !== 'TEXTAREA') throw new Error('#proofFormalImports must be a TEXTAREA for multiline imports');
+  for (const sel of ['#proofLeanInfoviewHost', '#proofMathlibSearchHost', '#importLeanTemplateBtn', '#batchFormalizeBtn', '#crOcrToLeanBtn', '#crSelectionToLeanBtn']) {
+    if (!(await page.locator(sel).count())) throw new Error(`missing L3.3 UI control: ${sel}`);
+  }
+  if (!(await page.locator('#crCropToggle').count())) throw new Error('course reader PDF crop toggle missing');
   // Verify full-app Cmd+K Spotlight includes Math Lab scenarios
   await page.locator('#openCommandPalette').click();
   await page.waitForSelector('#commandPalette[open]');

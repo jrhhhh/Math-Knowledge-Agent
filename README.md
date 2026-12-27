@@ -17,6 +17,7 @@
     <img src="https://img.shields.io/badge/SQLite-Local--First-003B57?logo=sqlite&logoColor=white" alt="SQLite" />
     <img src="https://img.shields.io/badge/DeepSeek-OpenAI%20SDK-4D6BFE" alt="DeepSeek API" />
     <img src="https://img.shields.io/badge/SymPy%20%26%20NumPy-Scientific-3B5526?logo=sympy&logoColor=white" alt="SymPy and NumPy" />
+    <img src="https://img.shields.io/badge/Lean%204.19%20%26%20Mathlib%204-Formal%20Review-5B4CF5" alt="Lean 4.19 and Mathlib 4" />
   </p>
   <p>
     <img src="https://img.shields.io/badge/JavaScript-ES6+%20Zero--Build-F7DF1E?logo=javascript&logoColor=black" alt="JavaScript ES6+" />
@@ -74,11 +75,11 @@
 
 | 技术领域 | 使用工具与框架 | 项目工程落地与实践 |
 | --- | --- | --- |
-| **后端与数据架构** | `Python 3.12`、`FastAPI`、`SQLAlchemy 2.0`、`Pydantic v2`、`SQLite`、`Uvicorn`、`SSE (StreamingResponse)` | 25 个高内聚模块化 REST + SSE 路由（`ai.py` 已按问答/图谱/工具/运维/检索解耦）；`schema_versions` 无损增量迁移（v13）；统一 `utcnow_naive()` 零弃用警告；`X-Admin-Key` 鉴权 |
-| **AI Agent 与大模型工程** | `OpenAI Python SDK`、`DeepSeek API`（主备双模型容灾）、`RAG 检索增强`、受控白名单 Agent 规划器、`Prompt Engineering`、`Circuit Breaker`、持久化重试队列 | **SymPy 锁定结论 + DeepSeek 分步推导**双模式协同；本地别名/CJK bi-gram 粗排（1,060 概念库本地命中 `<16ms`）+ 版本化语义缓存；5 栏结构化记忆与上下文钉选；LaTeX 安全分段输出与 JSON 修复重试 |
-| **符号计算与文档解析** | `SymPy 1.14`、`NumPy`、`pypdf`、AST 白名单受控符号引擎、可回滚 OCR 数学符号清洗器、`Lean` 模板、`multiprocessing`、`SHA-256` | 受控 SymPy 引擎覆盖极限（左右核验）、高阶求导、积分（求导反验）、泰勒展开、矩阵特征值（逆/迹/行列式自检）、线性方程组与 ODE（`checkodesol` 回代核验）；教材 PDF 区间批量审核与一键 OCR 清洗 |
-| **前端交互与数据可视化** | `JavaScript (ES6+ Modules)`、`HTML5`、`CSS3`（Custom Properties / Grid / Flexbox）、统一 `Markdown + LaTeX + GFM 表格` 渲染器、`SVG` 星系图谱、`PDF.js`、`MathJax 3` | 零构建模块化桌面工作台（JS 拆分为 `app.js` / `chat-context.js` / `graph-inspector.js` / `management-panels.js` / `markdown-math.js`；CSS 拆分为 5 个独立工作区样式模块）；`Blue Liquid Glass` 双主题与自适应 Logo、统一毛玻璃 `<dialog>`、串行 MathJax 队列 + 点击公式复制 LaTeX、草稿本地防丢暂存 |
-| **自动化测试与 AI 评测** | `Python unittest`（255+ 零警告单元测试）、`Node.js Test Runner (node:test)`、`Playwright (Headless Chromium)`、`Bash Smoke Test` | `-W error::DeprecationWarning:app` 严格零警告门禁；隔离测试库（`MATH_AGENT_DB_PATH`）全量契约与回归测试；Playwright E2E 冒烟覆盖 MathJax、图谱 4 Tab、SymPy 与 OCR；54 题人工审核基准评测集 |
+| **后端与数据架构** | `Python 3.12`、`FastAPI`、`SQLAlchemy 2.0`、`Pydantic v2`、`SQLite (WAL)`、`Uvicorn`、`SSE (StreamingResponse)` | 模块化 REST + SSE 路由（`ai.py` 已按问答/图谱/工具/运维/检索解耦）；`schema_versions` 无损增量迁移（**v14**）；SQLite **WAL 模式**、遥测存储统计与清理维护（`GET /maintenance/storage-stats`、`POST /maintenance/cleanup-telemetry`）；统一 `utcnow_naive()` 零弃用警告；`X-Admin-Key` 鉴权 |
+| **AI Agent 与大模型工程** | `OpenAI Python SDK`、`DeepSeek API`（主备容灾 + 深度思考动态超时）、`RAG 检索增强`、混合 Agent 规划器、`Prompt Engineering`、`Circuit Breaker`、零 Key 本地视觉/OCR | **SymPy 锁定结论 + DeepSeek 分步推导**双模式协同；本地别名/CJK bi-gram 粗排（`<16ms`）+ 语义缓存；5 栏结构化记忆、`agent_claims` 可撤回命题依赖账本；**零 `.env` PDF 框选视觉伴读与公式 OCR**（远程视觉 → Ollama 自动探测 → macOS Apple Vision 分行 + `rapid-latex-ocr` ONNX + DeepSeek 讲解桥接） |
+| **符号计算与形式化核验** | `SymPy 1.14`、`NumPy`、`Lean 4.19 + Mathlib 4`（常驻 LSP）、`SQLite FTS5`、`pypdf`、AST 白名单引擎、`multiprocessing`、`SHA-256` | SymPy 暖进程池（带超时保护）覆盖 12 类操作（含多元分析、Lagrange KKT 与表达式等价性）+ 12 条精选反例库；**Lean 4 锁定签名分步形式化 Review（L1–L3）**：常驻 `lean --server` LSP 暖进程（热编辑 **~0.2s**）、实时 `$/lean/plainGoal` Infoview 与 `hover`、**35 个已验证锁定模板（14 Init + 21 Mathlib 4.19）**、离线 **163,270 条 Mathlib FTS5 引理索引**、反捷径检测、实数/整数反例联动与 `#print axioms` / 元编程护栏 |
+| **前端交互与数据可视化** | `JavaScript (ES6+ Modules)`、`HTML5`、`CSS3`、`Markdown + LaTeX + GFM 表格`、`SVG` 星系图谱、`PDF.js`、`MathJax 3.2.2（离线内置）` | 零构建模块化桌面工作台（新增 `lean-studio.js` 实时 Infoview / Mathlib 检索 / 导入与批量签名向导；`frontend/vendor/mathjax/` 全离线零外网 CDN）；`Blue Liquid Glass` 双主题与自适应 Logo、统一毛玻璃 `<dialog>`、串行 MathJax 队列 + 点击复制 LaTeX、草稿本地防丢暂存 |
+| **自动化测试与 AI 评测** | `Python unittest`（**287 个**零警告单元测试）、`Node.js Test Runner (node:test)`、`Playwright (Headless Chromium)`、`Bash Smoke Test` | `-W error::DeprecationWarning:app` 严格零警告门禁；隔离测试库（`MATH_AGENT_DB_PATH`）覆盖 35/35 Lean 模板实跑、LSP 热复用、安全护栏、Mathlib FTS5 检索、SymPy 超时与本地 OCR；Playwright E2E 冒烟验证离线 MathJax 与核心交互；54 题人工审核基准评测集 |
 | **DevOps、容器化与可观测性** | `Git`、`GitHub Actions CI/CD`、`Docker`、`Docker Compose`、`Prometheus`、`PromQL / promtool`、`Grafana Dashboard`、`Bash` 运维脚本、`Rotating Logging` | 每次 push/PR 自动执行编译、单测、备份/恢复演练、告警规则校验与 Playwright 冒烟；容器化监控栈抓取 `/ai/metrics`；在线热备、`PRAGMA integrity_check` 与两阶段完整性修复 |
 
 ---
@@ -102,11 +103,11 @@ flowchart LR
 
 | 工作区 | 导航入口 | 核心能力与交互亮点 |
 | --- | --- | --- |
-| **数学对话工作台** | `学习` | 「讲解题目 / 给我提示 / 检查解答」三模式；SSE 流式进度条与可折叠深度思考链；**受控 SymPy 符号验算（极限/积分/泰勒展开/矩阵特征值/线性方程组/ODE/方程）**与**「锁定结论 + DeepSeek 展开分步推导 ↗」**协同；统一 Markdown + LaTeX + GFM 表格与可复制代码块渲染；**5 栏结构化记忆锚点**、三合一钉选弹窗、历史对话全文搜索与整段对话一键**导出 Markdown**。 |
-| **教材伴读工作台** | `教材` | `PDF.js` 原页对照阅读（目录/书签/缩放/文字层选择），切书隔离并自动恢复进度；右栏提供 **`伴读对话 / 练习草稿` 双分页 + `宽栏` 切换**；内置**原地 SymPy 验算面板**并可一键带入当前教材页追问；支持跨页多词全文检索、**跨页参考篮**（最多 12 段）、LaTeX 安全练习草稿生成与已纠正回答撤回隔离。 |
+| **数学对话与证明审查** | `学习` | 「讲解题目 / 给我提示 / 检查解答」三模式；SSE 流式进度条与可折叠深度思考链；**受控 SymPy 符号验算（含多元分析/Lagrange KKT/等价性检查）**与**「锁定结论 + DeepSeek 分步推导」**协同；内置 **Lean 4 锁定签名分步形式化 Review**（35 个模板、实时光标 Infoview Goal/Hover、Mathlib 4.19 中文引理检索、可撤回命题依赖账本、反捷径告警与实数/整数反例联动）；5 栏结构化记忆锚点、上下文钉选与整段对话导出 Markdown。 |
+| **教材伴读工作台** | `教材` | `PDF.js` 原页对照阅读（目录/书签/缩放/文字层选择），切书隔离并自动恢复进度；支持**在原 PDF 上框选图/公式**（零 Key 自动走 macOS Vision + `rapid-latex-ocr` 本地公式 OCR 或 Ollama 视觉伴读，一键回填本页校对）；并打通 **`起草 Lean 签名并入题库`** / **`→ Lean 证明题`** 直通桥；右栏提供 **`伴读对话 / 练习草稿` 双分页 + `宽栏` 切换**、原地 SymPy 验算、跨页参考篮（最多 12 段）与已纠正回答撤回隔离。 |
 | **宇宙级知识图谱** | `图谱` | 支持「学科 → 主题 → 局部网络」逐层星系钻取、AI 主题细分与全屏缩放探索；点击节点打开**右侧停靠检查器抽屉**（移动端自动切为底部抽屉），提供 `概览 / 出处 / 路径与练习 / 关系编辑` 四分页；支持**节点选中锁定高亮**、前进后退面包屑、**双概念固定对比**、直接修改/反转/删除关系，以及 **`＋ 加入对话上下文`**（不覆盖草稿）。 |
 | **数学交互实验室** | `实验` | 数学分析覆盖导数切线、黎曼积分、级数部分和与可旋转三维二元曲面；高等代数覆盖矩阵变换、线性方程组、二次型、SVD 与分解迭代。所有计算由后端 `SymPy` / `NumPy` 实时执行，支持带着当前实验参数一键回到对话继续提问。 |
-| **定向练习与间隔复习** | `练习` | 支持按知识点、难度、题数与训练目标（理解定义 / 辨析反例 / 练习证明）生成辅助习题草稿并收藏至习题本；打通**作答记录 → 模型结构辅助检查 → 人工审核（首错步骤/错误类型/反馈）→ 修订重交 → `1/3/7/14/30` 天间隔复习队列**，侧栏实时显示待复习徽章。 |
+| **定向练习与间隔复习** | `练习` | 支持按知识点、难度、题数与训练目标生成辅助习题草稿并收藏至习题本；**深度集成 Lean 4 锁定签名练习**（`从 Lean 模板导入题` 一键导入 35 个已验证模板、`批量起草签名` 向导、`Lean ✓` 徽章、直接 Lean 预检与骨架生成、修订步骤 Diff 与分步中文回译）；打通**作答记录 → Lean / 模型辅助检查 → 人工审核 → 修订重交 → `1/3/7/14/30` 天间隔复习队列**（自然语言形式化草稿最高仅标 `formal_draft_verified`，绝不自动覆盖人工正确性）。 |
 | **笔记与教材校对** | `笔记` | 学习笔记保留原始回答与证据快照，支持课程/关键词/收藏/归档筛选与 Markdown 导出；教材资料页提供**审核进度条、页码区间筛选与批量选择（含 Shift 连选）、单页一键 OCR 清洗与撤销、批量 OCR 清洗（Unicode / LaTeX 双模式）、快捷键校对与最近校对活动追溯**；支持一键打包导出 Obsidian ZIP。 |
 
 ---
@@ -118,9 +119,9 @@ flowchart TB
     User["用户 · 桌面端 / 移动端"] --> FE["零构建前端工作台<br/>HTML5 · CSS3 Liquid Glass · ES6+ · PDF.js · MathJax 3 · SVG"]
     FE -->|"REST JSON / SSE"| API["FastAPI + Uvicorn + Pydantic v2"]
     API --> Core["AI Agent 与上下文引擎<br/>RAG · 5 栏记忆 · 证明审查 · 受控白名单规划"]
-    Core --> Math["受控计算与校验<br/>SymPy · NumPy · 精确多项式 · Lean 模板"]
-    Core --> LLM["DeepSeek / 备模容灾<br/>熔断器 · 指数退避重试队列 · 本地降级"]
-    API --> DB["SQLAlchemy 2.0 + SQLite<br/>schema_versions v13 + 本地 PDF 原稿"]
+    Core --> Math["受控计算与形式化核验<br/>SymPy · NumPy · Lean 4.19 LSP + Mathlib 4"]
+    Core --> LLM["DeepSeek / 备模容灾 / 本地 OCR<br/>熔断器 · 重试队列 · Vision + ONNX OCR"]
+    API --> DB["SQLAlchemy 2.0 + SQLite (WAL)<br/>schema_versions v14 + 本地 PDF 原稿"]
     API --> Mon["Prometheus / Grafana / 轮转日志"]
 ```
 
@@ -128,28 +129,32 @@ flowchart TB
 Math-Agent/
 ├── frontend/                     # 零构建前端工作台（HTML5 / CSS3 / ES6+ Modules）
 │   ├── index.html                # 主入口与六大工作区骨架
-│   ├── design-*.css / *.js       # Blue Liquid Glass 双主题系统与交互增强（4 份精简活跃样式）
+│   ├── vendor/mathjax/           # 离线内置 MathJax 3.2.2（零外网 CDN 依赖）
+│   ├── design-*.css / *.js       # Blue Liquid Glass 双主题系统与交互增强
 │   ├── markdown-math.js          # 统一 Markdown + LaTeX + GFM 表格 + 可复制代码块渲染器
-│   ├── app.js / chat-context.js  # 对话流、记忆锚点、上下文钉选、对话搜索与 Markdown 导出
+│   ├── lean-studio.js            # Mini Lean Studio（实时 LSP Infoview、Mathlib 检索、步骤 Diff、向导弹窗）
+│   ├── app.js / chat-context.js  # 对话流、记忆锚点、命题依赖账本、上下文钉选与 Markdown 导出
 │   ├── graph-inspector.js        # 知识图谱右侧停靠 4 Tab 检查器抽屉与关系编辑
-│   ├── management-panels.js      # 按需懒加载与可见性门控的运维管理面板
-│   ├── course-reader.js          # PDF.js 教材伴读、原地 SymPy 验算、参考篮与练习草稿双分页
+│   ├── management-panels.js      # 按需懒加载与可见性门控的运维管理面板（含 LSP/索引/存储状态）
+│   ├── course-reader.js          # PDF.js 教材伴读、框选视觉/OCR 回填、原地 SymPy 与 → Lean 直通桥
 │   ├── graph-*.js                # 静态 SVG 与分层星系图谱引擎
 │   ├── math-lab*.js              # 数学分析与高等代数交互实验
-│   ├── practice.js / review.js   # 定向练习作答、人工审核与间隔复习队列
+│   ├── practice.js / review.js   # 定向练习、Lean 分步 Review、人工审核与间隔复习队列
 │   ├── textbooks.js / notes.js   # 教材页码区间批量校对、OCR 清洗、笔记与 Obsidian 导出
 │   └── tests/                    # Node.js 前端单元测试（node:test）
 ├── backend/
+│   ├── requirements-ocr.txt      # 可选零 Key 本地公式 OCR 依赖（rapid-latex-ocr 等）
 │   ├── app/
 │   │   ├── main.py               # FastAPI 应用装配与启动恢复
-│   │   ├── migrations.py         # SQLite 无损增量迁移（SCHEMA_VERSION = 13）
+│   │   ├── migrations.py         # SQLite 无损增量迁移（SCHEMA_VERSION = 14）
+│   │   ├── database.py           # SQLite WAL / busy_timeout / synchronous 连接调优
 │   │   ├── core/time_utils.py    # 统一 naive-UTC 时间工具（零 DeprecationWarning）
-│   │   ├── api/                  # 25 个模块化 REST / SSE 路由（ai.py / ai_answers / ai_ops / ai_tools / ai_graph / ai_retrieval 等）
-│   │   ├── ai/                   # Agent 规划器、SymPy 受控引擎、OCR 清洗器、快速概念检索、熔断与重试队列
-│   │   └── models/               # 37 个 SQLAlchemy 2.0 数据模型文件
-│   ├── tests/                    # 255+ Python 单元测试（unittest，严格零警告）
+│   │   ├── api/                  # 模块化 REST / SSE 路由（ai / ai_tools / problems / course_reader / maintenance 等）
+│   │   ├── ai/                   # lean_lsp / lean_check / lean_review / mathlib_index / lean_counterexample / local_vision / counterexamples / symbolic_math
+│   │   └── models/               # SQLAlchemy 2.0 数据模型（含 formal_statement / lean_review_json 等字段）
+│   ├── tests/                    # 287 个 Python 单元测试（unittest，严格零警告）
 │   └── Dockerfile                # 后端容器构建文件
-├── scripts/                      # 冒烟测试、Playwright E2E、备份恢复与评测脚本
+├── scripts/                      # setup_mathlib.sh、冒烟测试、Playwright E2E、备份恢复与评测脚本
 ├── data/                         # 第 1 章 54 题人工审核基准题集
 ├── docs/                         # 架构、运维 API 速查、Hardy 教材审计与专题文档
 ├── .github/workflows/ci.yml      # GitHub Actions 自动化 CI 流水线
@@ -201,7 +206,19 @@ python3 -m http.server 5500
 
 浏览器访问：`http://127.0.0.1:5500/index.html`
 
-### 3. 可选：导入示例教材与章节练习
+### 3. 可选：一键解锁零 `.env` Mathlib 4 与本地公式 OCR
+
+无需在 `.env` 中配置额外视觉 Key 或 Mathlib 路径，运行一次即可自动发现并开箱即用：
+
+```bash
+# 预编译 Mathlib 4 (v4.19.0) 缓存至 ~/.math-agent/lean-mathlib（解锁 21 个 Mathlib 模板与 LSP）
+./scripts/setup_mathlib.sh
+
+# 安装可选本地公式 OCR 依赖（解锁 PDF 框选公式转 LaTeX；纯几何图可配合本机 Ollama 视觉模型自动探测）
+cd backend && ./.venv/bin/python -m pip install -r requirements-ocr.txt
+```
+
+### 4. 可选：导入示例教材与章节练习
 
 ```bash
 # 导入人工核对的教材页码片段（原始 PDF 不会进入 Git）
@@ -218,7 +235,7 @@ PYTHONPATH=backend backend/.venv/bin/python scripts/seed_chapter1.py
 为避免测试数据污染个人本地知识库，运行后端测试时建议指定临时 SQLite 路径：
 
 ```bash
-# 后端全量单元测试（255+ 用例，严格零 app DeprecationWarning）
+# 后端全量单元测试（287 用例，严格零 app DeprecationWarning）
 cd backend
 rm -f /tmp/math-agent-unittest.db
 MATH_AGENT_DB_PATH=/tmp/math-agent-unittest.db MATH_AGENT_DISABLE_RETRY_WORKER=1 \
@@ -267,6 +284,9 @@ docker compose -f docker-compose.monitoring.yml up --build
 - [x] **通用 SymPy 受控符号引擎与锁定分步推导**：已上线 AST 白名单 SymPy 工具集（极限/高阶导数/积分/泰勒展开/矩阵特征值/线性方程组/ODE/方程求解 + 代数回代自检），支持「SymPy 锁定结论 + DeepSeek 分步推导」与教材伴读原地验算。
 - [x] **前后端核心结构解耦与零警告治理**：`backend/app/api/ai.py` 已拆分为 6 个高内聚模块，前端 `app.js` 拆出 `chat-context.js` / `graph-inspector.js` / `management-panels.js` 与共享 `markdown-math.js`；全部 `datetime.utcnow()` 弃用警告清零。
 - [x] **教材校对与检索提速**：1,060 概念库本地检索优化至 `<16ms`；教材校对支持页码区间批量审核、Shift 连选、可回滚 OCR 数学符号一键清洗与活动进度追溯。
+- [x] **Lean 4 锁定签名分步形式化 Review（L1–L3）**：上线常驻 `lean --server` LSP 暖进程、实时光标 Infoview（Goal / Hover）、35 个已验证锁定模板（14 Init + 21 Mathlib 4.19）、离线 163k 条 Mathlib FTS5 引理索引、反捷径检测、实数/整数反例联动、题库批量签名向导及教材直通桥。
+- [x] **零 `.env` 本地公式 OCR 与 P0/P2 工程加固**：上线 SQLite WAL 与遥测清理维护、离线内置 MathJax 3.2.2、SymPy 多元分析/Lagrange KKT/等价性与超时隔离、12 条精选反例库、可撤回命题依赖账本，以及 PDF 框选视觉伴读/本地 OCR（macOS Vision + `rapid-latex-ocr` + Ollama 自动探测）。
+- [ ] **Lean L4 无剧透苏格拉底式提示与错因画像**：结合 `exact?`/`apply?`/`rw?` 沙箱探测提供 3 级渐进提示，并聚合历史 Lean 失败模式反哺推荐下一题。
 - [ ] **今日学习仪表盘**：聚合待复习题目、未校对高频章节、最近未完成推导与薄弱前置知识点。
 - [ ] **混合检索与语义重排**：在本地词汇/bi-gram 粗排基础上引入 BM25 + 轻量本地向量召回，进一步提升超长教材跨章命中率。
 

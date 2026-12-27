@@ -1,0 +1,6 @@
+# Optional local zero-API-key LaTeX formula OCR dependencies
+# Install manually via: backend/.venv/bin/python -m pip install -r backend/requirements-ocr.txt
+rapid-latex-ocr>=0.0.9
+pillow>=10
+requests>=2.31
+tokenizers>=0.13.2,<1.0

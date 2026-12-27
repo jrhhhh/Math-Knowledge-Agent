@@ -5,17 +5,23 @@ import time
 import json
 import urllib.request
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.api.ai import get_db
+from app.core.time_utils import utcnow_naive
 from app.security import require_admin, record_security_event
 from app.database import engine
 from app.ai.telemetry import record_backup, snapshot
 
 router = APIRouter(prefix="/maintenance", tags=["Maintenance"])
+
+
+class TelemetryCleanupRequest(BaseModel):
+    older_than_days: int = Field(default=30, ge=1, le=3650)
+    vacuum: bool = False
 
 class RepairRequest(BaseModel):
     confirmation_token: str | None = None
@@ -141,3 +147,102 @@ def prepare_integrity_repair(request: RepairRequest, _: bool = Depends(require_a
     token = secrets.token_urlsafe(24)
     _repair_tokens[token] = {"key": _repair_key(request), "expires_at": time.time() + 600}
     return {"confirmation_token": token, "expires_in": 600, "message": "请核对修复内容后，将令牌用于执行接口。"}
+
+
+_CORE_STORAGE_TABLES = (
+    "agent_task_events",
+    "anonymous_question_samples",
+    "ai_task_statuses",
+    "ai_request_logs",
+    "answer_records",
+    "knowledge_chunks",
+    "concepts",
+    "problems",
+)
+
+
+def _current_db_path() -> str | None:
+    db_file = engine.url.database
+    if not db_file or db_file == ":memory:":
+        return None
+    return str(Path(db_file).resolve())
+
+
+@router.get("/storage-stats")
+def storage_stats(db: Session = Depends(get_db)):
+    db_path = _current_db_path()
+    size_bytes = os.path.getsize(db_path) if db_path and os.path.isfile(db_path) else 0
+    journal_mode = db.execute(text("PRAGMA journal_mode")).scalar()
+    existing_tables = {
+        row[0] for row in db.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()
+    }
+    tables = {}
+    for table in _CORE_STORAGE_TABLES:
+        if table in existing_tables:
+            tables[table] = int(db.execute(text(f'SELECT COUNT(*) FROM "{table}"')).scalar_one())
+        else:
+            tables[table] = 0
+    return {
+        "db_path": db_path,
+        "size_bytes": size_bytes,
+        "journal_mode": str(journal_mode or "").lower(),
+        "tables": tables,
+    }
+
+
+@router.post("/cleanup-telemetry")
+def cleanup_telemetry(
+    request: TelemetryCleanupRequest,
+    http_request: Request,
+    db: Session = Depends(get_db),
+    _: bool = Depends(require_admin),
+):
+    db_path = _current_db_path()
+    size_before = os.path.getsize(db_path) if db_path and os.path.isfile(db_path) else 0
+    cutoff = utcnow_naive() - timedelta(days=request.older_than_days)
+    active_statuses = ("queued", "running", "retrieving", "generating")
+
+    deleted_events = db.execute(
+        text(
+            "DELETE FROM agent_task_events "
+            "WHERE created_at < :cutoff "
+            "AND request_id NOT IN ("
+            "  SELECT request_id FROM ai_task_statuses WHERE status IN (:s1, :s2, :s3, :s4)"
+            ")"
+        ),
+        {
+            "cutoff": cutoff,
+            "s1": active_statuses[0],
+            "s2": active_statuses[1],
+            "s3": active_statuses[2],
+            "s4": active_statuses[3],
+        },
+    ).rowcount or 0
+    deleted_samples = db.execute(
+        text("DELETE FROM anonymous_question_samples WHERE created_at < :cutoff"),
+        {"cutoff": cutoff},
+    ).rowcount or 0
+    db.commit()
+
+    vacuumed = False
+    if request.vacuum and db_path:
+        raw = engine.raw_connection()
+        try:
+            raw.driver_connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            raw.driver_connection.execute("VACUUM")
+            vacuumed = True
+        finally:
+            raw.close()
+
+    size_after = os.path.getsize(db_path) if db_path and os.path.isfile(db_path) else 0
+    detail = {
+        "older_than_days": request.older_than_days,
+        "cutoff": cutoff.isoformat(),
+        "deleted_events": int(deleted_events),
+        "deleted_samples": int(deleted_samples),
+        "vacuumed": vacuumed,
+        "size_before_bytes": size_before,
+        "size_after_bytes": size_after,
+    }
+    record_security_event("telemetry_cleaned", http_request, json.dumps(detail, ensure_ascii=False))
+    return detail
