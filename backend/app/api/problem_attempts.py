@@ -185,15 +185,32 @@ def lean_review_attempt(attempt_id: int, payload: dict | None = None, db: Sessio
 
 @router.get("/next")
 def recommend_next_problem(problem_id: int | None = None, db: Session = Depends(get_db)):
-    """Recommend a traceable remediation or retest problem from reviewed evidence."""
+    """Recommend a traceable remediation or retest problem from reviewed & Lean evidence."""
+    from app.ai.lean_tutor import aggregate_lean_analytics
+
     current = db.query(Problem).filter(Problem.id == problem_id).first() if problem_id else None
     target_concept_ids = []
     reason = "继续练习当前知识点"
+    lean_focus = None
+    analytics = aggregate_lean_analytics(db)
+    top_weak = analytics.get("top_weakness")
+
     if current:
         target_concept_ids = [link.concept_id for link in db.query(ProblemConcept).filter(ProblemConcept.problem_id == current.id).all()]
         latest = db.query(ProblemAttempt).filter(ProblemAttempt.problem_id == current.id).order_by(ProblemAttempt.id.desc()).first()
         if latest and latest.correctness in {"incorrect", "partially_correct"}:
             reason = "上一题尚未独立掌握，建议用同知识点重测"
+        if latest and latest.lean_review_json:
+            try:
+                lr = json.loads(latest.lean_review_json)
+                diags = lr.get("diagnoses_zh") or []
+                if diags:
+                    lean_focus = diags[0].get("category")
+            except Exception:
+                pass
+    if lean_focus is None and top_weak:
+        lean_focus = top_weak["category"]
+
     query = db.query(Problem)
     if target_concept_ids:
         query = query.join(ProblemConcept, ProblemConcept.problem_id == Problem.id).filter(ProblemConcept.concept_id.in_(target_concept_ids))
@@ -201,15 +218,33 @@ def recommend_next_problem(problem_id: int | None = None, db: Session = Depends(
         query = query.filter(Problem.id != current.id)
     candidates = query.order_by(Problem.id.asc()).all()
     if not candidates and current:
+        candidates = db.query(Problem).filter(Problem.id != current.id).order_by(Problem.id.asc()).all()
+        if candidates and top_weak:
+            reason = f"针对你的高频 Lean 卡壳点（{top_weak['label_zh']}）推荐专项练习"
+    if not candidates and current:
         candidates = [current]
         reason = "当前知识点暂无其他题目，建议重新作答"
     if not candidates:
-        return {"item": None, "reason": "题库暂无可推荐练习"}
+        return {"item": None, "reason": "题库暂无可推荐练习", "lean_focus": lean_focus}
+
     def has_independent_success(item):
         return db.query(ProblemAttempt).filter(ProblemAttempt.problem_id == item.id, ProblemAttempt.correctness == "correct", ProblemAttempt.independent == "yes").first() is not None
-    candidates.sort(key=lambda item: (has_independent_success(item), item.id))
+
+    def matches_lean_weakness(item) -> int:
+        txt = f"{item.title} {item.content} {item.formal_statement or ''}"
+        if lean_focus in {"arithmetic_counterexample", "real_counterexample"} and any(k in txt for k in ("≤", "不等式", "下界", "有界", "凸")):
+            return 0
+        if lean_focus in {"unsolved_goal", "shortcut_detected"} and item.formal_status == "locked":
+            return 0
+        return 0 if item.formal_status == "locked" else 1
+
+    candidates.sort(key=lambda item: (has_independent_success(item), matches_lean_weakness(item), item.id))
     item = candidates[0]
-    return {"reason": reason, "item": {"id": item.id, "title": item.title, "content": item.content, "difficulty": item.difficulty}}
+    return {
+        "reason": reason,
+        "lean_focus": lean_focus,
+        "item": {"id": item.id, "title": item.title, "content": item.content, "difficulty": item.difficulty, "formal_status": item.formal_status or "none"},
+    }
 
 
 def update_learning_from_attempt(attempt: ProblemAttempt, db: Session) -> dict:

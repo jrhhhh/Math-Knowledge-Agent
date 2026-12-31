@@ -760,6 +760,7 @@
   }
 
   const workspaceEntries = [
+    { group: '工作区', icon: 'grid', title: '今日学习仪表盘', sub: '概览', run: () => window.MathWorkspace?.showView('today') },
     { group: '工作区', icon: 'chat', title: '学习对话', sub: 'Alt+1', run: () => window.MathWorkspace?.showView('ask') },
     { group: '工作区', icon: 'book', title: '教材', sub: 'Alt+2', run: () => window.MathWorkspace?.showView('course-reader') },
     { group: '工作区', icon: 'graph', title: '知识图谱', sub: 'Alt+3', run: () => window.MathWorkspace?.showView('graph') },

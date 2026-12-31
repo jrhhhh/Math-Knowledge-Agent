@@ -264,6 +264,11 @@
         textarea: practiceAnswer,
         getSignature: () => currentProblem?.formal_statement || '',
         getImports: () => currentProblem?.formal_imports || '',
+        getQuestion: () => currentProblem?.content || '',
+        onHintUsed: (lvl) => {
+          window.recordPracticeHintLevel?.(lvl);
+          $('practiceStatus').textContent = `已使用 L${lvl} 苏格拉底提示（作答提示等级已记为 ≥ ${lvl}，不会虚标为无提示独立完成）。`;
+        },
       });
       window.LeanStudio?.mountMathlibSearch?.({
         host: $('practiceMathlibSearchHost'),

@@ -285,22 +285,28 @@ def _match_builtin_template(title: str, content: str) -> dict | None:
 
     text = f"{title} {content}"
     rules: tuple[tuple[tuple[str, ...], str], ...] = (
+        (("√2", "有理数"), "analysis_sqrt2_irrational"),
+        (("sqrt{2}", "有理数"), "analysis_sqrt2_irrational"),
+        (("一致连续", "柯西"), "analysis_uniform_cont_cauchy"),
+        (("Egorov",), "measure_egorov_uniform"),
+        (("Lusin", "不可省略"), "measure_ae_eq_trans_measurable"),
+        (("Lusin", "可测的条件"), "measure_ae_eq_trans_measurable"),
+        (("Lusin",), "measure_subadditivity_two"),
+        (("可测", "补"), "measure_measurable_union_compl"),
         (("紧集", "连续"), "topology_compact_image"),
         (("紧性", "连续"), "topology_compact_image"),
         (("开集原像",), "topology_open_preimage"),
         (("Hausdorff", "紧"), "topology_compact_is_closed_t2"),
+        (("凸集", "交"), "optim_convex_inter"),
+        (("局部极小", "凸"), "optim_convex_local_min_global"),
+        (("夹逼",), "analysis_squeeze_theorem"),
+        (("1+2+", "n(n+1)"), "nat_sum_step"),
+        (("逆反", "等价"), "contrapositive_iff"),
+        (("逆否", "等价"), "contrapositive_iff"),
         (("逆反",), "contrapositive_imp"),
         (("逆否",), "contrapositive_imp"),
         (("反证法",), "contradiction_equiv"),
         (("直接法",), "direct_proof_chain"),
-        (("√2", "有理数"), "analysis_sqrt2_irrational"),
-        (("sqrt{2}", "有理数"), "analysis_sqrt2_irrational"),
-        (("一致连续", "柯西"), "analysis_uniform_cont_cauchy"),
-        (("1+2+", "n(n+1)"), "nat_sum_step"),
-        (("凸集", "交"), "optim_convex_inter"),
-        (("局部极小", "凸"), "optim_convex_local_min_global"),
-        (("夹逼",), "analysis_squeeze_theorem"),
-        (("可测", "补"), "measure_measurable_union_compl"),
     )
     for keywords, tid in rules:
         if all(kw in text for kw in keywords) and tid in LOCKED_LEAN_TEMPLATES:

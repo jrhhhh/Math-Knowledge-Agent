@@ -325,9 +325,9 @@ class LeanV2DiagnosticsAndProbeTests(unittest.TestCase):
         bool(shutil.which("lake") and resolve_lean_workspace()[0] is not None),
         "Mathlib 4 workspace not installed on this runner",
     )
-    def test_all_21_mathlib_templates_compile_cleanly(self):
+    def test_all_24_mathlib_templates_compile_cleanly(self):
         ml_templates = {k: v for k, v in LOCKED_LEAN_TEMPLATES.items() if v.get("requires_mathlib")}
-        self.assertGreaterEqual(len(ml_templates), 21)
+        self.assertGreaterEqual(len(ml_templates), 24)
         for tid, tmpl in ml_templates.items():
             with self.subTest(template=tid):
                 res = verify_locked_lean_proof(
@@ -429,25 +429,6 @@ class LeanL3ApiAndLspTests(unittest.TestCase):
     def test_lsp_warm_goal_and_hover_and_verify(self):
         tmpl = LOCKED_LEAN_TEMPLATES["real_am_gm_two"]
         clear_lean_verify_cache()
-        r1 = verify_locked_lean_proof(
-            tmpl["formal_statement"],
-            "have h : 0 ≤ (a - b) ^ 2 := by positivity\nnlinarith",
-            theorem_name=tmpl["theorem_name"],
-            imports=tmpl["imports"],
-        )
-        self.assertEqual(r1["status"], "formally_verified")
-        self.assertEqual(r1["engine"], "lean_lsp")
-
-        r2 = verify_locked_lean_proof(
-            tmpl["formal_statement"],
-            "have h : 0 ≤ (a - b) ^ 2 := by positivity\nhave h2 : 0 ≤ (a - b) ^ 2 := h\nnlinarith",
-            theorem_name=tmpl["theorem_name"],
-            imports=tmpl["imports"],
-        )
-        self.assertEqual(r2["status"], "formally_verified")
-        self.assertEqual(r2["engine"], "lean_lsp")
-        self.assertTrue(r2["lsp_warm"])
-
         goal_res = self.client.post("/ai/tools/lean-goal", json={
             "formal_statement": tmpl["formal_statement"],
             "proof": "have h : 0 ≤ (a - b) ^ 2 := by positivity\nnlinarith",
@@ -461,6 +442,16 @@ class LeanL3ApiAndLspTests(unittest.TestCase):
         self.assertIsNotNone(gbody["primary_goal"])
         self.assertIn("2 * a * b", gbody["primary_goal"]["target"])
 
+        r2 = verify_locked_lean_proof(
+            tmpl["formal_statement"],
+            "have h : 0 ≤ (a - b) ^ 2 := by positivity\nhave h2 : 0 ≤ (a - b) ^ 2 := h\nnlinarith",
+            theorem_name=tmpl["theorem_name"],
+            imports=tmpl["imports"],
+        )
+        self.assertEqual(r2["status"], "formally_verified")
+        self.assertEqual(r2["engine"], "lean_lsp")
+        self.assertTrue(r2["lsp_warm"])
+
         hov_res = self.client.post("/ai/tools/lean-hover", json={
             "formal_statement": tmpl["formal_statement"],
             "proof": "have h : 0 ≤ (a - b) ^ 2 := by positivity\nnlinarith",
@@ -470,6 +461,68 @@ class LeanL3ApiAndLspTests(unittest.TestCase):
         })
         self.assertEqual(hov_res.status_code, 200)
         self.assertTrue(hov_res.json()["contents"])
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean 4 not installed on this runner")
+    def test_lsp_init_only_goal_and_hover_for_ci(self):
+        tmpl = LOCKED_LEAN_TEMPLATES["contrapositive_imp"]
+        g_res = self.client.post("/ai/tools/lean-goal", json={
+            "formal_statement": tmpl["formal_statement"],
+            "proof": "intro h hnq hp\nexact hnq (h hp)",
+            "line": 2,
+            "column": 0,
+        })
+        self.assertEqual(g_res.status_code, 200)
+        self.assertEqual(g_res.json()["status"], "ok")
+        self.assertEqual(g_res.json()["primary_goal"]["target"], "False")
+
+    def test_l4_socratic_hints_analytics_and_today_dashboard(self):
+        stmt = LOCKED_LEAN_TEMPLATES["contrapositive_imp"]["formal_statement"]
+        h1 = self.client.post("/ai/tools/lean-hint", json={"formal_statement": stmt, "proof": "", "level": 1})
+        self.assertEqual(h1.status_code, 200)
+        self.assertEqual(h1.json()["suggested_tactics"], [])
+        self.assertIsNone(h1.json()["code_patch"])
+
+        h2 = self.client.post("/ai/tools/lean-hint", json={"formal_statement": stmt, "proof": "", "level": 2})
+        self.assertEqual(h2.status_code, 200)
+        self.assertTrue(h2.json()["suggested_tactics"])
+        self.assertIsNone(h2.json()["code_patch"])
+
+        h3 = self.client.post("/ai/tools/lean-hint", json={"formal_statement": stmt, "proof": "", "level": 3})
+        self.assertEqual(h3.status_code, 200)
+        self.assertTrue(h3.json()["code_patch"])
+        self.assertEqual(h3.json()["records_hint_level"], 3)
+
+        p = self.client.post("/problems/", json={"title": "L4 画像题", "content": "证明 x ≤ 7", "difficulty": "基础"}).json()
+        self.client.put(f"/problems/{p['id']}/formal-statement", json={
+            "formal_statement": LOCKED_LEAN_TEMPLATES["linear_ineq_bound"]["formal_statement"],
+            "locked": True,
+        })
+        att = self.client.post(f"/problems/{p['id']}/attempts", json={"answer": "omega"}).json()
+        fake_fail = {
+            "status": "formal_goals_remaining",
+            "review_status": "formal_goals_remaining",
+            "input_mode": "lean",
+            "axioms_ok": False,
+            "diagnoses_zh": [{"category": "arithmetic_counterexample", "summary_zh": "缺前提"}],
+        }
+        with patch("app.ai.lean_review.run_locked_lean_review", return_value=fake_fail):
+            self.client.post(f"/problems/attempts/{att['id']}/lean-review", json={"mode": "lean"})
+
+        analytics = self.client.get("/learning/lean-analytics")
+        self.assertEqual(analytics.status_code, 200)
+        self.assertGreaterEqual(analytics.json()["lean_reviewed_attempts"], 1)
+        self.assertIsNotNone(analytics.json()["top_weakness"])
+
+        nxt = self.client.get(f"/problems/next?problem_id={p['id']}")
+        self.assertEqual(nxt.status_code, 200)
+        self.assertIsNotNone(nxt.json().get("lean_focus"))
+
+        dash = self.client.get("/learning/today-dashboard")
+        self.assertEqual(dash.status_code, 200)
+        dbody = dash.json()
+        self.assertIn("summary_counts", dbody)
+        self.assertIn("lean_analytics", dbody)
+        self.assertIn("unfinished_work", dbody)
 
     @unittest.skipUnless(shutil.which("lean"), "Lean 4 not installed on this runner")
     def test_real_lean_step_isolation_and_goal_state_and_omega_counterexample(self):

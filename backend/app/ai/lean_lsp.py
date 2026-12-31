@@ -73,6 +73,7 @@ class LeanLSPClient:
         self._pending: dict[int, tuple[threading.Event, dict[str, Any]]] = {}
         self._diags: dict[tuple[str, int], list[dict[str, Any]]] = {}
         self._docs: OrderedDict[str, tuple[str, int, str]] = OrderedDict()
+        self._evictions = 0
         self._closed = False
         self._started_at: float | None = None
 
@@ -181,6 +182,7 @@ class LeanLSPClient:
         self._started_at = time.monotonic()
         self._docs.clear()
         self._diags.clear()
+        self._evictions = 0
         self._reader = threading.Thread(target=self._reader_loop, args=(self._proc,), daemon=True)
         self._reader.start()
         root_uri = (self.workspace if self.workspace is not None else Path("/tmp")).as_uri()
@@ -230,10 +232,16 @@ class LeanLSPClient:
             lsp_warm = True
         else:
             evicted = None
+            need_recycle = False
             with self._state_lock:
                 if len(self._docs) >= MAX_VIRTUAL_DOCS:
                     _, evicted = self._docs.popitem(last=False)
-            if evicted is not None:
+                    self._evictions += 1
+                    need_recycle = self._evictions >= 3
+            if need_recycle:
+                self.stop()
+                self.start()
+            elif evicted is not None:
                 try:
                     self._send_raw({"jsonrpc": "2.0", "method": "textDocument/didClose", "params": {"textDocument": {"uri": evicted[0]}}})
                 except Exception:
@@ -289,6 +297,20 @@ def lsp_status_snapshot() -> dict[str, Any]:
         running = sum(1 for c in _LSP_CLIENTS.values() if c.is_running())
         slots = sum(len(c._docs) for c in _LSP_CLIENTS.values())
     return {"lsp_enabled": lsp_enabled(), "lsp_running": running > 0, "lsp_processes": running, "lsp_cached_slots": slots}
+
+
+def lsp_has_warm_slot(workspace: Path | None, imports: str) -> bool:
+    if not lsp_enabled():
+        return False
+    key = str(workspace.resolve()) if workspace is not None else "__init__"
+    norm_imp = "\n".join(sorted(ln.strip() for ln in (imports or "").splitlines() if ln.strip()))
+    slot_key = hashlib.sha1(norm_imp.encode("utf-8")).hexdigest()[:12]
+    with _POOL_LOCK:
+        client = _LSP_CLIENTS.get(key)
+    if client is None or not client.is_running():
+        return False
+    with client._state_lock:
+        return slot_key in client._docs
 
 
 def lsp_check_document(source: str, imports: str, workspace: Path | None, timeout_seconds: float = 25.0) -> dict[str, Any]:

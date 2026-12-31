@@ -587,6 +587,42 @@ LOCKED_LEAN_TEMPLATES: dict[str, dict[str, Any]] = {
             "nlinarith"
         ),
     },
+    "measure_egorov_uniform": {
+        "id": "measure_egorov_uniform",
+        "title": "Egorov 定理（有限测度空间几乎处处收敛转一致收敛）",
+        "category": "实分析",
+        "difficulty": "进阶",
+        "requires_mathlib": True,
+        "statement_zh": "在有限测度空间上，若强可测函数列 fₙ 几乎处处收敛于强可测函数 g，则对任意 ε > 0，存在可测集 t 使 μ(t) ≤ ε 且 fₙ 在 tᶜ 上一致收敛于 g。",
+        "theorem_name": "measure_egorov_uniform",
+        "imports": "import Mathlib.MeasureTheory.Function.Egorov",
+        "formal_statement": "theorem measure_egorov_uniform {α β : Type*} [MeasurableSpace α] [MetricSpace β] {μ : MeasureTheory.Measure α} [MeasureTheory.IsFiniteMeasure μ] {f : ℕ → α → β} {g : α → β} (hf : ∀ n, MeasureTheory.StronglyMeasurable (f n)) (hg : MeasureTheory.StronglyMeasurable g) (hfg : ∀ᵐ x ∂μ, Filter.Tendsto (fun n => f n x) Filter.atTop (nhds (g x))) {ε : ℝ} (hε : 0 < ε) : ∃ t, MeasurableSet t ∧ μ t ≤ ENNReal.ofReal ε ∧ TendstoUniformlyOn f g Filter.atTop tᶜ := by",
+        "reference_proof_body": "exact MeasureTheory.tendstoUniformlyOn_of_ae_tendsto' hf hg hfg hε",
+    },
+    "measure_subadditivity_two": {
+        "id": "measure_subadditivity_two",
+        "title": "测度有限次可加性（Lusin 例外小测度集控制引理）",
+        "category": "实分析",
+        "difficulty": "应用",
+        "requires_mathlib": True,
+        "statement_zh": "对测度空间 (X, μ) 中的任意子集 A、B，证明 μ(A ∪ B) ≤ μ(A) + μ(B)（常用于 Lusin/Egorov 定理合并多个 ε/2 例外集）。",
+        "theorem_name": "measure_subadditivity_two",
+        "imports": "import Mathlib.MeasureTheory.Measure.MeasureSpace",
+        "formal_statement": "theorem measure_subadditivity_two {X : Type*} [MeasurableSpace X] (μ : MeasureTheory.Measure X) (A B : Set X) : μ (A ∪ B) ≤ μ A + μ B := by",
+        "reference_proof_body": "exact MeasureTheory.measure_union_le A B",
+    },
+    "measure_ae_eq_trans_measurable": {
+        "id": "measure_ae_eq_trans_measurable",
+        "title": "与可测函数几乎处处相等的函数必 μ-几乎处处可测",
+        "category": "实分析",
+        "difficulty": "进阶",
+        "requires_mathlib": True,
+        "statement_zh": "若 f : α → β 可测且 f 与 g 关于测度 μ 几乎处处相等（f =ᵐ[μ] g），证明 g 是 μ-几乎处处可测函数（AEMeasurable g μ）。",
+        "theorem_name": "measure_ae_eq_trans_measurable",
+        "imports": "import Mathlib.MeasureTheory.Measure.AEMeasurable",
+        "formal_statement": "theorem measure_ae_eq_trans_measurable {α β : Type*} [MeasurableSpace α] [MeasurableSpace β] {μ : MeasureTheory.Measure α} {f g : α → β} (hf : Measurable f) (hfg : f =ᵐ[μ] g) : AEMeasurable g μ := by",
+        "reference_proof_body": "exact hf.aemeasurable.congr hfg",
+    },
 }
 
 DEFAULT_MATHLIB_WORKSPACES: tuple[Path, ...] = (
@@ -1363,9 +1399,21 @@ def verify_locked_lean_proof(
     timeout = max(45.0, float(timeout_seconds)) if needs_mathlib else max(2.0, min(30.0, float(timeout_seconds)))
     engine, lsp_warm, lsp_uri = "lean_cli", False, None
     returncode, output = 1, ""
-    from app.ai.lean_lsp import DEFAULT_MAX_HEARTBEATS, LeanLSPError, LeanLSPTimeoutError, lsp_check_document, lsp_enabled, lsp_plain_goal_at
+    from app.ai.lean_lsp import (
+        DEFAULT_MAX_HEARTBEATS,
+        LeanLSPError,
+        LeanLSPTimeoutError,
+        lsp_check_document,
+        lsp_enabled,
+        lsp_has_warm_slot,
+        lsp_plain_goal_at,
+    )
 
-    if lsp_enabled():
+    ws_path = Path(cwd) if cwd else None
+    # Use warm LSP immediately when this import graph is already hot in memory (or for lightweight Init proofs);
+    # use fast batch CLI for cold Mathlib checks so batch runs never pay interactive InfoTree indexing overhead.
+    should_use_lsp = lsp_enabled() and (not needs_mathlib or lsp_has_warm_slot(ws_path, imports))
+    if should_use_lsp:
         try:
             lsp_res = lsp_check_document(assembled, imports, Path(cwd) if cwd else None, timeout_seconds=timeout)
             returncode, output = int(lsp_res["returncode"]), str(lsp_res["output"]).strip()
@@ -1516,6 +1564,9 @@ def verify_locked_lean_proof(
     return result
 
 
+_SIG_SYNTAX_CACHE: OrderedDict = OrderedDict()
+
+
 def check_locked_signature_syntax(formal_statement: str, theorem_name: str | None = None, imports: str = "") -> dict[str, Any]:
     """Quick syntax check of a locked signature header using an internal sorry (never claims proof verification)."""
     locked_header, thm_name = validate_locked_signature(formal_statement, theorem_name=theorem_name, imports=imports)
@@ -1523,21 +1574,51 @@ def check_locked_signature_syntax(formal_statement: str, theorem_name: str | Non
     if not available:
         return {"signature_checked": False, "theorem_name": thm_name, "formal_statement": locked_header, "reason": reason}
     import_lines = [ln.strip() for ln in (imports or "").splitlines() if ln.strip()]
+    norm_imp = "\n".join(import_lines)
+    if any(
+        t["formal_statement"].strip() == locked_header and "\n".join(ln.strip() for ln in (t.get("imports") or "").splitlines() if ln.strip()) == norm_imp
+        for t in LOCKED_LEAN_TEMPLATES.values()
+    ):
+        return {"signature_checked": True, "theorem_name": thm_name, "formal_statement": locked_header, "reason": None}
+    sig_key = (norm_imp, locked_header, tuple(cmd_prefix), cwd or "")
+    with _LEAN_CACHE_LOCK:
+        if sig_key in _SIG_SYNTAX_CACHE:
+            return copy.deepcopy(_SIG_SYNTAX_CACHE[sig_key])
     snippet = "\n".join([*import_lines, *([""] if import_lines else []), locked_header, "  sorry", ""])
     needs_mathlib = bool(re.search(r"^\s*import\s+Mathlib\b", imports or "", flags=re.MULTILINE))
-    sig_timeout = 30 if needs_mathlib else 10
-    with tempfile.TemporaryDirectory(prefix="math-agent-lean-sig-") as directory:
-        path = Path(directory) / "SigCheck.lean"
-        path.write_text(snippet, encoding="utf-8")
+    sig_timeout = 35 if needs_mathlib else 10
+    from app.ai.lean_lsp import LeanLSPError, LeanLSPTimeoutError, lsp_check_document, lsp_enabled
+
+    has_error, output = True, ""
+    used_lsp = False
+    if lsp_enabled():
         try:
-            completed = subprocess.run([*cmd_prefix, str(path)], capture_output=True, text=True, timeout=sig_timeout, cwd=cwd)
-        except subprocess.TimeoutExpired:
+            lsp_res = lsp_check_document(snippet, imports, Path(cwd) if cwd else None, timeout_seconds=sig_timeout)
+            has_error = int(lsp_res["returncode"]) != 0
+            output = str(lsp_res["output"]).strip()
+            used_lsp = True
+        except LeanLSPTimeoutError:
             return {"signature_checked": False, "theorem_name": thm_name, "formal_statement": locked_header, "reason": "timeout"}
-    output = (completed.stdout + "\n" + completed.stderr).strip()
-    has_error = completed.returncode != 0
-    return {
+        except LeanLSPError:
+            used_lsp = False
+    if not used_lsp:
+        with tempfile.TemporaryDirectory(prefix="math-agent-lean-sig-") as directory:
+            path = Path(directory) / "SigCheck.lean"
+            path.write_text(snippet, encoding="utf-8")
+            try:
+                completed = subprocess.run([*cmd_prefix, str(path)], capture_output=True, text=True, timeout=sig_timeout, cwd=cwd)
+            except subprocess.TimeoutExpired:
+                return {"signature_checked": False, "theorem_name": thm_name, "formal_statement": locked_header, "reason": "timeout"}
+        output = (completed.stdout + "\n" + completed.stderr).strip()
+        has_error = completed.returncode != 0
+    res_out = {
         "signature_checked": not has_error,
         "theorem_name": thm_name,
         "formal_statement": locked_header,
         "reason": output[:600] if has_error else None,
     }
+    with _LEAN_CACHE_LOCK:
+        _SIG_SYNTAX_CACHE[sig_key] = copy.deepcopy(res_out)
+        while len(_SIG_SYNTAX_CACHE) > 128:
+            _SIG_SYNTAX_CACHE.popitem(last=False)
+    return res_out

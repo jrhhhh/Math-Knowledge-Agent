@@ -92,6 +92,16 @@ class LeanCursorRequest(BaseModel):
     formal_theorem_name: str | None = None
 
 
+class LeanHintRequest(BaseModel):
+    formal_statement: str = Field(min_length=1, max_length=4000)
+    proof: str = Field(default="", max_length=16000)
+    level: int = Field(default=1, ge=1, le=3)
+    line: int | None = Field(default=None, ge=1)
+    formal_imports: str = ""
+    formal_theorem_name: str | None = None
+    question: str = Field(default="", max_length=4000)
+
+
 class CounterexampleCatalogRequest(BaseModel):
     query: str = ""
     domain: str | None = None
@@ -329,6 +339,24 @@ def mathlib_index_build(force: bool = False):
     from app.ai.mathlib_index import build_mathlib_index
 
     return build_mathlib_index(force=force)
+
+
+@router.post("/tools/lean-hint")
+def lean_hint(request: LeanHintRequest):
+    from app.ai.lean_tutor import generate_socratic_lean_hint
+
+    try:
+        return generate_socratic_lean_hint(
+            request.formal_statement,
+            request.proof,
+            level=request.level,
+            line=request.line,
+            imports=request.formal_imports,
+            theorem_name=request.formal_theorem_name,
+            question=request.question,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/tools/counterexample-catalog")

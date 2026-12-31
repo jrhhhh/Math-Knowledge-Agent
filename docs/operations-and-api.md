@@ -66,11 +66,12 @@
 | `POST /ai/tools/counterexample-catalog` | 检索 12 条内置经典反例库（支持领域过滤与关键词匹配） |
 | `POST /ai/tools/counterexample-search` | 在给定整数区间逐点搜索等式反例（未找到不代表证明恒等成立） |
 | `POST /ai/tools/lean-check` | 仅验证登记的固定 Lean theorem 模板，返回 `formally_verified` 或失败状态 |
-| `GET /ai/tools/lean-templates` | 列出 35 个已验证锁定签名模板（14 个纯 `Init` + 21 个 `Mathlib 4.19`） |
+| `GET /ai/tools/lean-templates` | 列出 38 个已验证锁定签名模板（14 个纯 `Init` + 24 个 `Mathlib 4.19`） |
 | `POST /ai/tools/lean-review` | 锁定签名分步形式化 Review（支持直接 Lean / 自然语言自动形式化、反捷径检测、中文诊断与实数/整数反例联动） |
 | `POST /ai/tools/lean-draft-signature` | AI 起草待锁定 `theorem ... := by` 签名头（含最小 Mathlib 导入推荐、语法预检与中文回译，绝不自动锁定） |
 | `POST /ai/tools/lean-skeleton` | 确定性生成分步 `have step_k` Lean 4 证明骨架 |
 | `POST /ai/tools/lean-goal` / `POST /ai/tools/lean-hover` | 通过常驻 Lean 4 LSP 查询任意行/列精确 Goal State 与引理类型文档 |
+| `POST /ai/tools/lean-hint` | L4 三级无剧透苏格拉底提示（L1 零剧透思路方向、L2 策略与 `exact?`/Mathlib 引理线索、L3 当前步最小补丁并记录 `hint_level`） |
 | `GET /ai/tools/mathlib-search` / `POST /ai/tools/mathlib-index/build` | 查询或重建本机离线 Mathlib 4.19 SQLite FTS5 引理索引（支持中文术语检索） |
 | `GET /ai/tools/capabilities` | 探测 Lean、LSP、Mathlib 工作区/索引、SageMath、SymPy、OSQP 与 CVXPY 运行时可用性 |
 | `POST /ai/agent/plan` / `step` / `run` | 在受限白名单动作内规划、单步执行或运行多步受控智能体循环 |
@@ -118,6 +119,8 @@
 | `POST /problems/attempts/{id}/analyze` / `PUT .../review` | 保存模型结构辅助检查，或人工写入正确性、首错步骤、错误类型与反馈 |
 | `POST /problems/attempts/{id}/lean-review` | 在锁定签名下对作答执行分步 Lean 4 Review（仅直接 Lean 且通过公理审计可按需自动确认，自然语言草稿最高 `formal_draft_verified`） |
 | `GET /learning/reviews` | 查询 `1 / 3 / 7 / 14 / 30` 天间隔复习队列与错题档案统计 |
+| `GET /learning/lean-analytics` | 聚合历史 Lean 分步核验错因分布、高频卡壳环节建议与已掌握策略统计 |
+| `GET /learning/today-dashboard` | 今日学习仪表盘：单次本地聚合到期复习题、待校对高频教材章节、未完作答/最近推导、薄弱前置知识点与 Lean 画像 |
 | `GET /knowledge/documents` / `chunks/search` / `concepts/{id}/sources` | 导入文档进度、片段检索与概念绑定教材出处 |
 | `GET/POST/PUT /notes` / `GET /notes/{id}/export` | 学习笔记 CRUD 与单篇 Markdown 导出 |
 | `POST /obsidian/export` | 将已保存的知识图谱与学习笔记打包为双向链接 Markdown ZIP |

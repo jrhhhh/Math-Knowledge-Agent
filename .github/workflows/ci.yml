@@ -17,6 +17,18 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Cache Lean 4.19 toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-linux-lean-v4.19.0
+      - name: Install Lean 4.19 (core Init for fast formal verification CI)
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lean" ]; then
+            curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain leanprover/lean4:v4.19.0
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/lean" --version
       - name: Install backend dependencies
         run: python -m pip install -r backend/requirements.txt
       - name: Compile backend

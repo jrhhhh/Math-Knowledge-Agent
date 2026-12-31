@@ -77,9 +77,9 @@
 | --- | --- | --- |
 | **后端与数据架构** | `Python 3.12`、`FastAPI`、`SQLAlchemy 2.0`、`Pydantic v2`、`SQLite (WAL)`、`Uvicorn`、`SSE (StreamingResponse)` | 模块化 REST + SSE 路由（`ai.py` 已按问答/图谱/工具/运维/检索解耦）；`schema_versions` 无损增量迁移（**v14**）；SQLite **WAL 模式**、遥测存储统计与清理维护（`GET /maintenance/storage-stats`、`POST /maintenance/cleanup-telemetry`）；统一 `utcnow_naive()` 零弃用警告；`X-Admin-Key` 鉴权 |
 | **AI Agent 与大模型工程** | `OpenAI Python SDK`、`DeepSeek API`（主备容灾 + 深度思考动态超时）、`RAG 检索增强`、混合 Agent 规划器、`Prompt Engineering`、`Circuit Breaker`、零 Key 本地视觉/OCR | **SymPy 锁定结论 + DeepSeek 分步推导**双模式协同；本地别名/CJK bi-gram 粗排（`<16ms`）+ 语义缓存；5 栏结构化记忆、`agent_claims` 可撤回命题依赖账本；**零 `.env` PDF 框选视觉伴读与公式 OCR**（远程视觉 → Ollama 自动探测 → macOS Apple Vision 分行 + `rapid-latex-ocr` ONNX + DeepSeek 讲解桥接） |
-| **符号计算与形式化核验** | `SymPy 1.14`、`NumPy`、`Lean 4.19 + Mathlib 4`（常驻 LSP）、`SQLite FTS5`、`pypdf`、AST 白名单引擎、`multiprocessing`、`SHA-256` | SymPy 暖进程池（带超时保护）覆盖 12 类操作（含多元分析、Lagrange KKT 与表达式等价性）+ 12 条精选反例库；**Lean 4 锁定签名分步形式化 Review（L1–L3）**：常驻 `lean --server` LSP 暖进程（热编辑 **~0.2s**）、实时 `$/lean/plainGoal` Infoview 与 `hover`、**35 个已验证锁定模板（14 Init + 21 Mathlib 4.19）**、离线 **163,270 条 Mathlib FTS5 引理索引**、反捷径检测、实数/整数反例联动与 `#print axioms` / 元编程护栏 |
-| **前端交互与数据可视化** | `JavaScript (ES6+ Modules)`、`HTML5`、`CSS3`、`Markdown + LaTeX + GFM 表格`、`SVG` 星系图谱、`PDF.js`、`MathJax 3.2.2（离线内置）` | 零构建模块化桌面工作台（新增 `lean-studio.js` 实时 Infoview / Mathlib 检索 / 导入与批量签名向导；`frontend/vendor/mathjax/` 全离线零外网 CDN）；`Blue Liquid Glass` 双主题与自适应 Logo、统一毛玻璃 `<dialog>`、串行 MathJax 队列 + 点击复制 LaTeX、草稿本地防丢暂存 |
-| **自动化测试与 AI 评测** | `Python unittest`（**287 个**零警告单元测试）、`Node.js Test Runner (node:test)`、`Playwright (Headless Chromium)`、`Bash Smoke Test` | `-W error::DeprecationWarning:app` 严格零警告门禁；隔离测试库（`MATH_AGENT_DB_PATH`）覆盖 35/35 Lean 模板实跑、LSP 热复用、安全护栏、Mathlib FTS5 检索、SymPy 超时与本地 OCR；Playwright E2E 冒烟验证离线 MathJax 与核心交互；54 题人工审核基准评测集 |
+| **符号计算与形式化核验** | `SymPy 1.14`、`NumPy`、`Lean 4.19 + Mathlib 4`（常驻 LSP）、`SQLite FTS5`、`pypdf`、AST 白名单引擎、`multiprocessing`、`SHA-256` | SymPy 暖进程池（带超时保护）覆盖 12 类操作（含多元分析、Lagrange KKT 与表达式等价性）+ 12 条精选反例库；**Lean 4 锁定签名分步形式化 Review（L1–L4）**：常驻 `lean --server` LSP 暖进程（热编辑 **~0.2s**）、实时 `$/lean/plainGoal` Infoview 与 `hover`、**L4 三级无剧透苏格拉底提示（含内核 `exact?` 探测）**、**38 个已验证锁定模板（14 Init + 24 Mathlib 4.19，含 Egorov/测度论）**、离线 **163,270 条 Mathlib FTS5 引理索引**、反捷径检测、实数/整数反例联动与 `#print axioms` / 元编程护栏 |
+| **前端交互与数据可视化** | `JavaScript (ES6+ Modules)`、`HTML5`、`CSS3`、`Markdown + LaTeX + GFM 表格`、`SVG` 星系图谱、`PDF.js`、`MathJax 3.2.2（离线内置）` | 零构建模块化桌面工作台（新增 **今日学习仪表盘** `today-dashboard.js` 与 `lean-studio.js` 实时 Infoview / L1-L3 苏格拉底提示 / Mathlib 检索 / 错因画像 / 导入与一键批量锁定签名向导；`frontend/vendor/mathjax/` 全离线零外网 CDN）；`Blue Liquid Glass` 双主题与自适应 Logo |
+| **自动化测试与 AI 评测** | `Python unittest`（**289 个**零警告单元测试）、`Node.js Test Runner (node:test)`、`Playwright (Headless Chromium)`、`GitHub Actions Lean 4.19 CI` | `-W error::DeprecationWarning:app` 严格零警告门禁；GitHub Actions 自动缓存并安装 `Lean 4.19` 实跑 14 个 `Init` 模板与 LSP 协议回归，本地隔离测试库覆盖全部 38/38 模板、L4 无剧透契约、今日学习仪表盘与本地 OCR；Playwright E2E 冒烟验证离线 MathJax 与核心交互 |
 | **DevOps、容器化与可观测性** | `Git`、`GitHub Actions CI/CD`、`Docker`、`Docker Compose`、`Prometheus`、`PromQL / promtool`、`Grafana Dashboard`、`Bash` 运维脚本、`Rotating Logging` | 每次 push/PR 自动执行编译、单测、备份/恢复演练、告警规则校验与 Playwright 冒烟；容器化监控栈抓取 `/ai/metrics`；在线热备、`PRAGMA integrity_check` 与两阶段完整性修复 |
 
 ---
@@ -132,7 +132,8 @@ Math-Agent/
 │   ├── vendor/mathjax/           # 离线内置 MathJax 3.2.2（零外网 CDN 依赖）
 │   ├── design-*.css / *.js       # Blue Liquid Glass 双主题系统与交互增强
 │   ├── markdown-math.js          # 统一 Markdown + LaTeX + GFM 表格 + 可复制代码块渲染器
-│   ├── lean-studio.js            # Mini Lean Studio（实时 LSP Infoview、Mathlib 检索、步骤 Diff、向导弹窗）
+│   ├── today-dashboard.js        # 今日学习仪表盘（待复习、待校对章节、未完推导、薄弱前置与 Lean 画像）
+│   ├── lean-studio.js            # Mini Lean Studio（实时 LSP Infoview、L1-L3 苏格拉底提示、Mathlib 检索、步骤 Diff、向导弹窗）
 │   ├── app.js / chat-context.js  # 对话流、记忆锚点、命题依赖账本、上下文钉选与 Markdown 导出
 │   ├── graph-inspector.js        # 知识图谱右侧停靠 4 Tab 检查器抽屉与关系编辑
 │   ├── management-panels.js      # 按需懒加载与可见性门控的运维管理面板（含 LSP/索引/存储状态）
@@ -150,9 +151,9 @@ Math-Agent/
 │   │   ├── database.py           # SQLite WAL / busy_timeout / synchronous 连接调优
 │   │   ├── core/time_utils.py    # 统一 naive-UTC 时间工具（零 DeprecationWarning）
 │   │   ├── api/                  # 模块化 REST / SSE 路由（ai / ai_tools / problems / course_reader / maintenance 等）
-│   │   ├── ai/                   # lean_lsp / lean_check / lean_review / mathlib_index / lean_counterexample / local_vision / counterexamples / symbolic_math
+│   │   ├── ai/                   # lean_lsp / lean_check / lean_review / lean_tutor / mathlib_index / lean_counterexample / local_vision / counterexamples / symbolic_math
 │   │   └── models/               # SQLAlchemy 2.0 数据模型（含 formal_statement / lean_review_json 等字段）
-│   ├── tests/                    # 287 个 Python 单元测试（unittest，严格零警告）
+│   ├── tests/                    # 289 个 Python 单元测试（unittest，严格零警告）
 │   └── Dockerfile                # 后端容器构建文件
 ├── scripts/                      # setup_mathlib.sh、冒烟测试、Playwright E2E、备份恢复与评测脚本
 ├── data/                         # 第 1 章 54 题人工审核基准题集
@@ -235,7 +236,7 @@ PYTHONPATH=backend backend/.venv/bin/python scripts/seed_chapter1.py
 为避免测试数据污染个人本地知识库，运行后端测试时建议指定临时 SQLite 路径：
 
 ```bash
-# 后端全量单元测试（287 用例，严格零 app DeprecationWarning）
+# 后端全量单元测试（289 用例，严格零 app DeprecationWarning）
 cd backend
 rm -f /tmp/math-agent-unittest.db
 MATH_AGENT_DB_PATH=/tmp/math-agent-unittest.db MATH_AGENT_DISABLE_RETRY_WORKER=1 \
@@ -284,10 +285,9 @@ docker compose -f docker-compose.monitoring.yml up --build
 - [x] **通用 SymPy 受控符号引擎与锁定分步推导**：已上线 AST 白名单 SymPy 工具集（极限/高阶导数/积分/泰勒展开/矩阵特征值/线性方程组/ODE/方程求解 + 代数回代自检），支持「SymPy 锁定结论 + DeepSeek 分步推导」与教材伴读原地验算。
 - [x] **前后端核心结构解耦与零警告治理**：`backend/app/api/ai.py` 已拆分为 6 个高内聚模块，前端 `app.js` 拆出 `chat-context.js` / `graph-inspector.js` / `management-panels.js` 与共享 `markdown-math.js`；全部 `datetime.utcnow()` 弃用警告清零。
 - [x] **教材校对与检索提速**：1,060 概念库本地检索优化至 `<16ms`；教材校对支持页码区间批量审核、Shift 连选、可回滚 OCR 数学符号一键清洗与活动进度追溯。
-- [x] **Lean 4 锁定签名分步形式化 Review（L1–L3）**：上线常驻 `lean --server` LSP 暖进程、实时光标 Infoview（Goal / Hover）、35 个已验证锁定模板（14 Init + 21 Mathlib 4.19）、离线 163k 条 Mathlib FTS5 引理索引、反捷径检测、实数/整数反例联动、题库批量签名向导及教材直通桥。
+- [x] **Lean 4 锁定签名分步形式化 Review（L1–L4）**：上线常驻 `lean --server` LSP 暖进程、实时光标 Infoview（Goal / Hover）、38 个已验证锁定模板（14 Init + 24 Mathlib 4.19，含 Egorov/测度论）、离线 163k 条 Mathlib FTS5 引理索引、L4 三级无剧透苏格拉底提示（含 `exact?` 内核探测）与错因画像推题、反捷径检测、实数/整数反例联动、题库一键批量锁定签名向导及 GitHub Actions Lean 4.19 CI。
+- [x] **今日学习仪表盘**：独立侧栏 `今日` 工作区按需聚合待复习题目、未校对高频教材章节、未完作答与最近推导、薄弱前置知识点及 Lean 证明画像，零干扰对话与其他板块，支持一键直达对应学习环节。
 - [x] **零 `.env` 本地公式 OCR 与 P0/P2 工程加固**：上线 SQLite WAL 与遥测清理维护、离线内置 MathJax 3.2.2、SymPy 多元分析/Lagrange KKT/等价性与超时隔离、12 条精选反例库、可撤回命题依赖账本，以及 PDF 框选视觉伴读/本地 OCR（macOS Vision + `rapid-latex-ocr` + Ollama 自动探测）。
-- [ ] **Lean L4 无剧透苏格拉底式提示与错因画像**：结合 `exact?`/`apply?`/`rw?` 沙箱探测提供 3 级渐进提示，并聚合历史 Lean 失败模式反哺推荐下一题。
-- [ ] **今日学习仪表盘**：聚合待复习题目、未校对高频章节、最近未完成推导与薄弱前置知识点。
 - [ ] **混合检索与语义重排**：在本地词汇/bi-gram 粗排基础上引入 BM25 + 轻量本地向量召回，进一步提升超长教材跨章命中率。
 
 ---

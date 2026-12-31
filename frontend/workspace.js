@@ -1,6 +1,7 @@
 /* Task-based navigation. Existing panels keep their IDs and API contracts. */
 (() => {
   const views = {
+    today: { title: '今日学习仪表盘', sections: ['todayDashboard'] },
     'concept-workbench': {title:'知识点',sections:['conceptWorkbench']},
     ask: { title: '学习', sections: ['ask', 'studyModeBar', 'responseWorkspace'] },
     'course-reader': { title: '教材', sections: ['course-reader'] },

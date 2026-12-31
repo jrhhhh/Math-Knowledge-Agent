@@ -59,6 +59,11 @@ try {
     }).then(r => r.json());
     const leanTmpls = await fetch(`${window.MATH_AGENT_API}/ai/tools/lean-templates`).then(r => r.json());
     const mathlibSearch = await fetch(`${window.MATH_AGENT_API}/ai/tools/mathlib-search?q=${encodeURIComponent('紧集')}&limit=5`).then(r => r.json());
+    const leanHint1 = await fetch(`${window.MATH_AGENT_API}/ai/tools/lean-hint`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ formal_statement: 'theorem h_demo (P Q : Prop) : (P → Q) → (¬ Q → ¬ P) := by', proof: '', level: 1 }),
+    }).then(r => r.json());
+    const todayDash = await fetch(`${window.MATH_AGENT_API}/learning/today-dashboard`).then(r => r.json());
     const leanSkel = await fetch(`${window.MATH_AGENT_API}/ai/tools/lean-skeleton`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ formal_statement: 'theorem s_demo (P Q : Prop) : (P → Q) ↔ (¬ Q → ¬ P) := by' }),
@@ -68,13 +73,15 @@ try {
       body: JSON.stringify({ query: '鞍点' }),
     }).then(r => r.json());
     const storage = await fetch(`${window.MATH_AGENT_API}/maintenance/storage-stats`).then(r => r.json());
-    return { sym, ocr, mv, leanTmpls, mathlibSearch, leanSkel, counterex, storage };
+    return { sym, ocr, mv, leanTmpls, mathlibSearch, leanHint1, todayDash, leanSkel, counterex, storage };
   });
   if (!apiChecks.sym?.verified_by_substitution) throw new Error('SymPy ODE checkodesol verification failed');
   if (apiChecks.ocr?.cleaned !== '定理 1：x ≤ 0 ⇒ x ≠ 1') throw new Error(`unexpected OCR cleanup: ${apiChecks.ocr?.cleaned}`);
   if (apiChecks.mv?.definiteness !== 'positive_definite') throw new Error(`unexpected multivariate definiteness: ${apiChecks.mv?.definiteness}`);
-  if ((apiChecks.leanTmpls?.total || 0) < 35) throw new Error(`expected at least 35 locked Lean templates (14 Init + 21 Mathlib), got ${apiChecks.leanTmpls?.total}`);
+  if ((apiChecks.leanTmpls?.total || 0) < 38) throw new Error(`expected at least 38 locked Lean templates (14 Init + 24 Mathlib), got ${apiChecks.leanTmpls?.total}`);
   if (!(apiChecks.mathlibSearch?.recommended_imports || []).includes('Mathlib.Topology.Compactness.Compact')) throw new Error('mathlib-search did not return compact module');
+  if ((apiChecks.leanHint1?.suggested_tactics || []).length !== 0 || !apiChecks.leanHint1?.direction_zh) throw new Error('L1 Socratic hint violated zero-spoiler contract');
+  if (!apiChecks.todayDash?.summary_counts) throw new Error('today-dashboard endpoint missing summary_counts');
   if (!(apiChecks.leanSkel?.skeleton || '').includes('intro')) throw new Error('expected Lean skeleton to include intro');
   if (!(apiChecks.counterex?.items || []).some(i => i.id === 'saddle_point_gradient_zero')) throw new Error('counterexample catalog missing saddle point');
   if (!apiChecks.storage?.tables || typeof apiChecks.storage?.journal_mode !== 'string') throw new Error('storage-stats endpoint malformed');
@@ -164,10 +171,16 @@ try {
   if (!(await page.locator('#proofLeanDryRunBtn').count())) throw new Error('proof Lean dry-run button missing');
   if (!(await page.locator('#proofLeanToolbar').count())) throw new Error('proof Lean toolbar missing');
   if ((await page.locator('#proofFormalImports').evaluate(el => el.tagName)) !== 'TEXTAREA') throw new Error('#proofFormalImports must be a TEXTAREA for multiline imports');
-  for (const sel of ['#proofLeanInfoviewHost', '#proofMathlibSearchHost', '#importLeanTemplateBtn', '#batchFormalizeBtn', '#crOcrToLeanBtn', '#crSelectionToLeanBtn']) {
-    if (!(await page.locator(sel).count())) throw new Error(`missing L3.3 UI control: ${sel}`);
+  for (const sel of ['#todayDashboard', '#leanAnalyticsWorkspace', '#proofLeanInfoviewHost', '#proofMathlibSearchHost', '#importLeanTemplateBtn', '#batchFormalizeBtn', '#crOcrToLeanBtn', '#crSelectionToLeanBtn']) {
+    if (!(await page.locator(sel).count())) throw new Error(`missing UI control: ${sel}`);
   }
   if (!(await page.locator('#crCropToggle').count())) throw new Error('course reader PDF crop toggle missing');
+  // Verify standalone Today's Study Dashboard sidebar tab does not leak into other views
+  await page.getByRole('link', { name: '今日', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#todayDashboard')?.classList.contains('workspace-hidden'));
+  if (!(await page.locator('#ask').evaluate(el => el.classList.contains('workspace-hidden')))) throw new Error('ask view must stay hidden while viewing standalone Today dashboard');
+  await page.getByRole('link', { name: '学习', exact: true }).click();
+  if (!(await page.locator('#todayDashboard').evaluate(el => el.classList.contains('workspace-hidden')))) throw new Error('Today dashboard must stay hidden on Study tab');
   // Verify full-app Cmd+K Spotlight includes Math Lab scenarios
   await page.locator('#openCommandPalette').click();
   await page.waitForSelector('#commandPalette[open]');

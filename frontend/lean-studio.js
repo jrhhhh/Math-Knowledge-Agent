@@ -50,15 +50,35 @@
       ${tactics ? `<div class="lean-tactic-row">点击插入策略：${tactics}</div>` : ''}${diags}`;
   }
 
-  function mountLiveInfoview({ host, textarea, getSignature, getImports }) {
+  function renderHintHtml(data) {
+    const tactics = (data.suggested_tactics || []).map((t) => `<button type="button" class="lean-tactic-chip" data-insert-lean-tactic="${esc(t)}">${esc(t)}</button>`).join('');
+    const lemmas = (data.candidate_lemmas || []).map((l) => `<div class="lean-ml-item"><div class="lean-ml-top"><code>${esc(l.name)}</code><small>${esc(l.module)}</small></div>${l.signature ? `<pre>${esc(l.signature)}</pre>` : ''}<div class="lean-ml-btns"><button type="button" data-ins-lem="${esc(l.name)}">插入引理名</button></div></div>`).join('');
+    const patch = data.code_patch
+      ? `<div class="lean-hint-patch"><pre>${esc(data.code_patch)}</pre><button type="button" class="tb-primary-btn" data-apply-hint-patch="${esc(data.code_patch)}">填入此步最小补丁</button></div>`
+      : '';
+    return `<div class="lean-hint-box is-l${Number(data.level)}">
+      <div class="lean-live-head"><b>${esc(data.level_label || `提示 L${data.level}`)}</b><span class="lean-lsp-pill">目标：<code>${esc((data.target || '').slice(0, 64))}</code></span></div>
+      <p>${esc(data.direction_zh || '')}</p>
+      <p class="lean-hint-q">💡 ${esc(data.socratic_question || '')}</p>
+      ${tactics ? `<div class="lean-tactic-row">推荐策略（点击插入）：${tactics}</div>` : ''}
+      ${lemmas ? `<div class="lean-ml-results">${lemmas}</div>` : ''}
+      ${patch}
+      <small class="muted">${esc(data.epistemic_note || '')}</small>
+    </div>`;
+  }
+
+  function mountLiveInfoview({ host, textarea, getSignature, getImports, getQuestion, onHintUsed }) {
     if (!host || !textarea || host.dataset.mounted === '1') return;
     host.dataset.mounted = '1';
     host.className = 'lean-live-infoview';
     host.innerHTML = `<div class="lean-live-bar">
-      <b>实时 Lean Infoview</b>
+      <b>实时 Lean Infoview & 苏格拉底教练</b>
       <div class="lean-live-actions">
         <button type="button" data-lean-goal-btn>查看当前行 Goal</button>
         <button type="button" data-lean-hover-btn>悬停查引理</button>
+        <button type="button" data-lean-hint="1" title="仅提示逻辑拆解方向，不透露策略">L1 思路</button>
+        <button type="button" data-lean-hint="2" title="提示策略名与相关引理线索">L2 引理</button>
+        <button type="button" data-lean-hint="3" title="给出当前步最小补丁（记入提示等级）">L3 补丁</button>
         <label class="lean-live-auto"><input type="checkbox" data-lean-auto-goal /> 光标跟随</label>
       </div>
     </div><div class="lean-live-out" data-lean-goal-out hidden></div>`;
@@ -100,6 +120,31 @@
     };
     host.querySelector('[data-lean-goal-btn]').addEventListener('click', runGoal);
     host.querySelector('[data-lean-hover-btn]').addEventListener('click', runHover);
+    host.querySelectorAll('[data-lean-hint]').forEach((btn) => btn.addEventListener('click', async () => {
+      const stmt = (getSignature?.() || '').trim();
+      if (!stmt) { out.hidden = false; out.innerHTML = '<p class="muted">请先选择模板或填写锁定定理签名。</p>'; return; }
+      const lvl = Number(btn.dataset.leanHint || 1);
+      const { line } = cursorPos(textarea);
+      out.hidden = false;
+      out.innerHTML = `<p class="muted">正在生成 L${lvl} 渐进式提示…</p>`;
+      try {
+        const data = await apiReq('/ai/tools/lean-hint', 'POST', {
+          formal_statement: stmt,
+          proof: textarea.value || '',
+          level: lvl,
+          line,
+          formal_imports: (getImports?.() || '').trim(),
+          question: (getQuestion?.() || '').trim(),
+        });
+        onHintUsed?.(lvl);
+        out.innerHTML = renderHintHtml(data);
+        out.querySelectorAll('[data-insert-lean-tactic]').forEach((b) => b.addEventListener('click', () => insertTextAtCursor(textarea, `${b.dataset.insertLeanTactic}\n`)));
+        out.querySelectorAll('[data-ins-lem]').forEach((b) => b.addEventListener('click', () => insertTextAtCursor(textarea, b.dataset.insLem)));
+        out.querySelectorAll('[data-apply-hint-patch]').forEach((b) => b.addEventListener('click', () => insertTextAtCursor(textarea, `${b.dataset.applyHintPatch}\n`)));
+      } catch (err) {
+        out.innerHTML = `<p class="lean-live-diag">${esc(err.message)}</p>`;
+      }
+    }));
     let timer = 0;
     const autoBox = host.querySelector('[data-lean-auto-goal]');
     const schedule = () => {
@@ -228,19 +273,38 @@
     const renderForm = () => {
       body.innerHTML = `<div class="lean-wiz-controls">
         <label class="practice-indep-toggle"><input type="checkbox" data-wiz-llm /> 未命中内置模板时调用 AI 起草</label>
-        <button type="button" class="tb-primary-btn" data-wiz-scan>扫描未锁定题目</button>
+        <button type="button" class="tb-primary-btn" data-wiz-scan>扫描未锁定题目（38 模板匹配）</button>
+        <button type="button" data-wiz-lock-all hidden>一键锁定全部模板命中题</button>
       </div><div data-wiz-results class="lean-wiz-list"><p class="muted">先扫描题库中未锁定 Lean 签名的题目；不会自动锁定任何题目。</p></div>`;
       const scanBtn = body.querySelector('[data-wiz-scan]');
+      const lockAllBtn = body.querySelector('[data-wiz-lock-all]');
       const out = body.querySelector('[data-wiz-results]');
+      lockAllBtn.addEventListener('click', async () => {
+        const matchedBtns = [...out.querySelectorAll('[data-matched="1"] [data-f-lock]:not(:disabled)')];
+        if (!matchedBtns.length) return;
+        lockAllBtn.disabled = true;
+        lockAllBtn.textContent = `批量锁定中（0/${matchedBtns.length}）…`;
+        let done = 0;
+        for (const b of matchedBtns) {
+          b.click();
+          done += 1;
+          lockAllBtn.textContent = `批量锁定中（${done}/${matchedBtns.length}）…`;
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        lockAllBtn.textContent = `已完成 ${done} 题锁定 ✓`;
+      });
       scanBtn.addEventListener('click', async () => {
         scanBtn.disabled = true;
         scanBtn.textContent = '扫描中…';
         try {
           const useLlm = Boolean(body.querySelector('[data-wiz-llm]').checked);
-          const data = await apiReq('/problems/formalize-candidates', 'POST', { limit: 15, use_llm: useLlm });
+          const data = await apiReq('/problems/formalize-candidates', 'POST', { limit: 20, use_llm: useLlm });
           const items = data.items || [];
-          if (!items.length) { out.innerHTML = '<p class="muted">所有题目均已锁定 Lean 4 签名。</p>'; return; }
-          out.innerHTML = items.map((it) => `<article class="lean-wiz-card" data-pid="${Number(it.problem_id)}">
+          if (!items.length) { out.innerHTML = '<p class="muted">所有题目均已锁定 Lean 4 签名。</p>'; lockAllBtn.hidden = true; return; }
+          const matchedCount = items.filter((x) => x.source === 'template_match').length;
+          lockAllBtn.hidden = matchedCount === 0;
+          if (matchedCount > 0) lockAllBtn.textContent = `一键锁定全部模板命中题（${matchedCount} 道）`;
+          out.innerHTML = items.map((it) => `<article class="lean-wiz-card" data-pid="${Number(it.problem_id)}" data-matched="${it.source === 'template_match' ? '1' : '0'}">
             <div class="lean-wiz-top"><b>#${Number(it.problem_id)} ${esc(it.title)}</b><small>${it.source === 'template_match' ? '模板命中 ✓' : (it.source === 'ai_draft' ? 'AI 草案' : '未匹配')}</small></div>
             ${it.backtranslation_zh ? `<p class="lean-draft-note">中文回译：${esc(it.backtranslation_zh)}</p>` : ''}
             <textarea rows="2" data-f-stmt placeholder="theorem name ... := by">${esc(it.formal_statement || '')}</textarea>
@@ -318,6 +382,24 @@
     });
   }
 
+  async function loadLeanAnalytics(hostEl, summaryEl) {
+    if (!hostEl) return;
+    try {
+      const data = await apiReq('/learning/lean-analytics');
+      if (summaryEl) {
+        summaryEl.textContent = `已锁定 ${data.problems_locked}/${data.problems_total} 题 · 内核通过 ${data.verified_direct_count} 次`;
+      }
+      const weak = data.top_weakness
+        ? `<div class="lean-weak-banner"><b>高频卡壳环节：${esc(data.top_weakness.label_zh)}（${data.top_weakness.count} 次）</b><p>${esc(data.top_weakness.advice_zh)}</p></div>`
+        : '<p class="muted">暂无 Lean 失败记录；完成几次 Lean 分步 Review 后会自动生成针对性薄弱点画像。</p>';
+      const cats = (data.failure_breakdown || []).map((c) => `<span class="lean-diff-chip is-regressed">${esc(c.label_zh)} ×${c.count}</span>`).join('');
+      const tacs = (data.tactic_usage || []).map((t) => `<span class="lean-tactic-chip">${esc(t.tactic)} ×${t.count}</span>`).join('');
+      hostEl.innerHTML = `${weak}${cats ? `<div class="lean-tactic-row">错因分布：${cats}</div>` : ''}${tacs ? `<div class="lean-tactic-row">已掌握策略：${tacs}</div>` : ''}`;
+    } catch (_) {
+      if (summaryEl) summaryEl.textContent = '暂不可用';
+    }
+  }
+
   window.LeanStudio = {
     mountLiveInfoview,
     mountMathlibSearch,
@@ -325,5 +407,6 @@
     openTemplateImportModal,
     openBatchFormalizeModal,
     draftAndCreateLeanProblem,
+    loadLeanAnalytics,
   };
 })();

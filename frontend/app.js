@@ -595,6 +595,7 @@ $('proofLeanConfig')?.addEventListener('toggle', () => {
       textarea: $('proofDraft'),
       getSignature: () => $('proofFormalStatement')?.value || '',
       getImports: () => $('proofFormalImports')?.value || '',
+      getQuestion: () => $('proofQuestion')?.value || '',
     });
     window.LeanStudio?.mountMathlibSearch?.({
       host: $('proofMathlibSearchHost'),
@@ -1914,6 +1915,13 @@ $('batchFormalizeBtn')?.addEventListener('click', () => {
   });
 });
 let practiceHintLevel = 0;
+window.recordPracticeHintLevel = (lvl) => {
+  practiceHintLevel = Math.max(practiceHintLevel, Number(lvl) || 1);
+  if ($('practiceIndependent')) {
+    $('practiceIndependent').checked = false;
+    $('practiceIndependent').disabled = true;
+  }
+};
 
 async function loadPracticeProblem() {
   const version = ++notebookVersion;
@@ -2045,6 +2053,7 @@ async function loadPracticeProblem() {
     const data = await res.json();
     if (version !== notebookVersion) return;
     if (!res.ok) throw new Error(data.detail || '作答记录读取失败');
+    window.LeanStudio?.loadLeanAnalytics?.($('leanAnalyticsBody'), $('leanAnalyticsCounts'));
     window.MathPractice?.render(data.items || []);
   } catch (err) {
     if (version === notebookVersion) $('practiceStatus').textContent = err.message;
